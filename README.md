@@ -10,7 +10,7 @@ Asisten AI *agentic* untuk simulasi dan verifikasi **PPh 21 Pegawai Tetap Indone
 
 - [x] **Fase 0:** Persiapan Lingkungan (`uv` + Python 3.12), Tech Stack (Gemini + Groq), & Struktur Repositori Modular
 - [x] **Fase 1:** Kurasi Data Regulasi (PP 58/2023, PMK 168/2023, PMK 105/2025), *Hybrid RAG* (SQLite `sqlglot` + FAISS 305 chunk), & *Golden Dataset* LangSmith (`pajakai-golden-v1`, 45 kasus)
-- [ ] **Fase 2:** Prompt Modular 7 Bagian, Skema Pydantic, Kalkulator Deterministik, & Frankfurter FX Wrapper
+- [x] **Fase 2:** Prompt Modular 7 Bagian (`prompts/*.md`), Skema Pydantic (`src/schemas.py`), Kalkulator Deterministik (`src/tools/calculators.py`), & Frankfurter FX Wrapper (`src/tools/fx_api.py`)
 - [ ] **Fase 3:** Orkestrasi LangGraph (`StateGraph` + *Reflection*) & Evaluasi 3 Lapis
 - [ ] **Fase 4:** Antarmuka Hybrid (FastAPI + Gradio MCP Server), Hardening Keamanan, & CI/CD
 - [ ] **Fase 5:** Containerization, Neon Postgres Checkpointer, & Cloud Deployment
@@ -45,9 +45,10 @@ uv run python -m src.rag.build_sqlite
 uv run python -m src.rag.ingest_pdfs
 uv run python evals/seed_langsmith.py
 
-# Jalankan uji keamanan SQL & audit Exit Gate Fase 1
-uv run pytest tests/test_sql_security.py -v
+# Jalankan seluruh unit test (Fase 1 & Fase 2 — biaya LLM $0) & audit Exit Gate
+uv run pytest tests/test_calculators.py tests/test_sql_security.py tests/test_fx_api.py -v
 uv run python scripts/verify_fase1.py --check-live
+uv run python scripts/verify_fase2.py --check-live
 ```
 
 ---

@@ -32,6 +32,7 @@ class Settings(BaseSettings):
     groq_api_key: SecretStr | None = Field(default=None, alias="GROQ_API_KEY")
 
     # Hybrid Model Routing (<provider>:<model_id>)
+    # Primary: Gemini 4 Hydrogen (stabil & bebas bottleneck TPM) | Fallback: Groq (cross-provider)
     fast_model_primary: str = Field(
         default="google_genai:models/gemini-4-hydrogen",
         alias="FAST_MODEL_PRIMARY",
@@ -41,11 +42,11 @@ class Settings(BaseSettings):
         alias="FAST_MODEL_FALLBACK",
     )
     strong_model_primary: str = Field(
-        default="groq:openai/gpt-oss-120b",
+        default="google_genai:models/gemini-4-hydrogen",
         alias="STRONG_MODEL_PRIMARY",
     )
     strong_model_fallback: str = Field(
-        default="google_genai:models/gemini-4-hydrogen",
+        default="groq:openai/gpt-oss-120b",
         alias="STRONG_MODEL_FALLBACK",
     )
 
