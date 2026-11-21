@@ -1,0 +1,9 @@
+kode_ptkp,kategori_ter,nilai_ptkp_tahunan,deskripsi
+TK/0,A,54000000,Tidak Kawin tanpa tanggungan
+TK/1,A,58500000,Tidak Kawin dengan 1 tanggungan
+K/0,A,58500000,Kawin tanpa tanggungan
+TK/2,B,63000000,Tidak Kawin dengan 2 tanggungan
+TK/3,B,67500000,Tidak Kawin dengan 3 tanggungan
+K/1,B,63000000,Kawin dengan 1 tanggungan
+K/2,B,67500000,Kawin dengan 2 tanggungan
+K/3,C,72000000,Kawin dengan 3 tanggungan

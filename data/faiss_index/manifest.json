@@ -1,0 +1,13 @@
+{
+  "total_pages_indexed": 93,
+  "total_chunks": 311,
+  "chunks_per_regulasi": {
+    "PP 58/2023": 21,
+    "PMK 168/2023": 242,
+    "PMK 105/2025": 48
+  },
+  "chunk_size": 1000,
+  "chunk_overlap": 200,
+  "embedding_model": "gemini-embedding-001",
+  "embedding_dimensions": 768
+}

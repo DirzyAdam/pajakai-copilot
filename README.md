@@ -9,7 +9,7 @@ Asisten AI *agentic* untuk simulasi dan verifikasi **PPh 21 Pegawai Tetap Indone
 ## Status Pengembangan
 
 - [x] **Fase 0:** Persiapan Lingkungan (`uv` + Python 3.12), Tech Stack (Gemini + Groq), & Struktur Repositori Modular
-- [ ] **Fase 1:** Kurasi Data Regulasi, *Hybrid RAG* (SQLite + FAISS), & *Golden Dataset* LangSmith
+- [x] **Fase 1:** Kurasi Data Regulasi (PP 58/2023, PMK 168/2023, PMK 105/2025), *Hybrid RAG* (SQLite `sqlglot` + FAISS 311 chunk), & *Golden Dataset* LangSmith (`pajakai-golden-v1`, 45 kasus)
 - [ ] **Fase 2:** Prompt Modular 7 Bagian, Skema Pydantic, Kalkulator Deterministik, & Frankfurter FX Wrapper
 - [ ] **Fase 3:** Orkestrasi LangGraph (`StateGraph` + *Reflection*) & Evaluasi 3 Lapis
 - [ ] **Fase 4:** Antarmuka Hybrid (FastAPI + Gradio MCP Server), Hardening Keamanan, & CI/CD
@@ -34,13 +34,20 @@ Salin `.env.example` menjadi `.env` lalu isi API key Anda (Google AI Studio, Gro
 Copy-Item .env.example .env
 ```
 
-### 4. Verifikasi Lingkungan Fase 0
+### 4. Verifikasi Lingkungan & Bangun Data Hybrid RAG (Fase 0 & Fase 1)
 ```powershell
-# Audit lokal (Python 3.12, paket inti, CVE gate, struktur repo, config)
-uv run python scripts/verify_fase0.py
-
-# Audit koneksi live (setelah .env terisi)
+# Audit lokal & live Fase 0
 uv run python scripts/verify_fase0.py --check-live
+
+# Bangun ulang CSV resmi, SQLite pajak.db, indeks FAISS, & sinkron LangSmith (opsional jika belum ada)
+uv run python scripts/extract_seed_csvs.py
+uv run python -m src.rag.build_sqlite
+uv run python -m src.rag.ingest_pdfs
+uv run python evals/seed_langsmith.py
+
+# Jalankan uji keamanan SQL & audit Exit Gate Fase 1
+uv run pytest tests/test_sql_security.py -v
+uv run python scripts/verify_fase1.py --check-live
 ```
 
 ---
