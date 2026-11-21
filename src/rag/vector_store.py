@@ -45,14 +45,24 @@ def retrieve_legal_docs(
 ) -> list[dict[str, Any]]:
     """Cari potongan regulasi PPh 21 paling relevan lengkap dengan metadata sitasi."""
     store = load_vector_store(str(index_dir.resolve()) if index_dir else None)
-    fetch_k = k * 3 if regulasi else k
+    fetch_k = max(k * 4, 12)
     results = store.similarity_search_with_score(query, k=fetch_k)
 
-    formatted: list[dict[str, Any]] = []
-    for doc, score in results:
+    # Penalti ringan pada halaman Mukadimah/judul agar pasal substantif selalu unggul
+    ranked: list[tuple[float, float, Any]] = []
+    for doc, raw_score in results:
         meta = doc.metadata
         if regulasi and meta.get("regulasi") != regulasi:
             continue
+        pasal = meta.get("pasal_terdeteksi", "-")
+        penalty = 0.05 if pasal == "Mukadimah" else 0.0
+        ranked.append((float(raw_score) + penalty, float(raw_score), doc))
+
+    ranked.sort(key=lambda item: item[0])
+
+    formatted: list[dict[str, Any]] = []
+    for _, raw_score, doc in ranked[:k]:
+        meta = doc.metadata
         reg = meta.get("regulasi", "Regulasi PPh 21")
         pasal = meta.get("pasal_terdeteksi", "-")
         page = meta.get("page", "-")
@@ -65,12 +75,10 @@ def retrieve_legal_docs(
                 "section": meta.get("section", ""),
                 "pasal_terdeteksi": pasal,
                 "page": page,
-                "score": float(score),
+                "score": raw_score,
                 "content": doc.page_content,
             }
         )
-        if len(formatted) >= k:
-            break
 
     return formatted
 

@@ -64,34 +64,76 @@ PDF_SPECS: tuple[PDFSourceSpec, ...] = (
 )
 
 # Pola heading pasal di awal baris (membedakan judul "Pasal 5" dari rujukan tengah kalimat)
-PASAL_HEADING_RE = re.compile(r"(?m)^\s*(Pasal\s+(\d+)[A-Za-z]?)\s*$")
+PASAL_LINE_RE = re.compile(r"^\s*Pasal\s+(\d+)\s*$")
+
+# Frasa akhiran baris sebelumnya (non-ALL-CAPS) yang menandakan "Pasal 21" adalah rujukan
+PREV_LINE_REF_ENDINGS = (
+    "pajak penghasilan",
+    "pph",
+    "sebagaimana dimaksud dalam",
+    "dimaksud dalam",
+)
+
+MIN_CHUNK_CHARS = 80
 
 
-def extract_valid_pasal_headings(text: str, max_pasal: int) -> list[str]:
-    """Ekstrak heading Pasal sah (menghindari false-positive line-wrap 'PPh\\nPasal 21')."""
-    valid: list[str] = []
-    for full_match, num_str in PASAL_HEADING_RE.findall(text):
-        if 1 <= int(num_str) <= max_pasal:
-            valid.append(re.sub(r"\s+", " ", full_match).strip())
-    return valid
+def extract_monotonic_pasal_headings(
+    text: str,
+    *,
+    max_pasal: int,
+    last_pasal_num: int,
+    strict_sequential: bool,
+) -> tuple[list[int], int]:
+    """Ekstrak heading Pasal sah secara monoton untuk mencegah false-positive 'PPh\\nPasal 21'."""
+    found: list[int] = []
+    prev_non_empty = ""
+    current_max = last_pasal_num
+
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        match = PASAL_LINE_RE.match(line)
+        if match:
+            num = int(match.group(1))
+            prev_lower = prev_non_empty.lower().rstrip(".,;:")
+            is_bab_title = prev_non_empty.isupper()
+            is_reference = (not is_bab_title) and any(
+                prev_lower.endswith(end) for end in PREV_LINE_REF_ENDINGS
+            )
+            if not is_reference and 1 <= num <= max_pasal:
+                is_valid_step = (
+                    (num == current_max + 1) if strict_sequential else (num > current_max)
+                )
+                if is_valid_step:
+                    found.append(num)
+                    current_max = num
+        prev_non_empty = line
+
+    return found, current_max
 
 
 def clean_pp58_ocr_text(text: str) -> str:
     """Perbaiki artefak OCR umum pada Batang Tubuh & Penjelasan PP Nomor 58 Tahun 2023."""
     replacements = [
-        (r"\bPRESTDEN\b", "PRESIDEN"),
-        (r"\bNEFUBLIK\b", "REPUBLIK"),
-        (r"\bPENGHASII[.,]AN\b", "PENGHASILAN"),
-        (r"\bPA[.,']AK\b", "PAJAK"),
+        (r"\b(?:PRESTDEN|PNESIDEN|FRESIDEN|PRES!DEN)\b", "PRESIDEN"),
+        (r"\b(?:NEFUBLIK|NEPUBLIK|NEPIIBUT|REPUEUK|REPLIBLIK|REFUBUK)\b", "REPUBLIK"),
+        (r"\b(?:TNDONESIA|INOONESIA|TNDONEISIA|INDONESTA)\b", "INDONESIA"),
+        (r"\bPENGHASII[.,']+AN\b", "PENGHASILAN"),
+        (r"\bPA[.,']+AK\b", "PAJAK"),
+        (r"\bPEKER[.,']+AAN\b", "PEKERJAAN"),
+        (r"\badalalr\b", "adalah"),
         (r"\bPASAL\s+2[Tl1I]\b", "PASAL 21"),
         (r"\bPasal\s+2[TlI]\b", "Pasal 21"),
         (r"\bPasal\s+[LlI]7\b", "Pasal 17"),
         (r"\b2O2[lI1]\b", "2021"),
         (r"\b2O23\b", "2023"),
         (r"\b2O24\b", "2024"),
-        (r"(?<=\d)O(?=\d)", "0"),
-        (r"(?<=\d)o/o\b", "%"),
-        (r"(?<=\d)0/o\b", "%"),
+        (r"Rp(\d)O", r"Rp\g<1>0"),
+        (r"(?<=\d)[Oo](?=[0-9Oo.,])", "0"),
+        (r"(?<=[0-9.,])[Oo](?=\d|[.,]00|\b)", "0"),
+        (r"(?<=\d)\s*[o0O]/o\b", "%"),
+        (r"\b[o0O]/o\b", "%"),
     ]
     cleaned = text
     for pattern, repl in replacements:
@@ -100,16 +142,17 @@ def clean_pp58_ocr_text(text: str) -> str:
 
 
 def normalize_page_text(text: str, *, apply_ocr_cleanup: bool = False) -> str:
-    """Rapikan spasi berlebih dan nomor halaman berdiri sendiri agar chunk lebih bersih."""
+    """Rapikan spasi berlebih, nomor halaman berdiri sendiri, dan header OCR rusak."""
     if apply_ocr_cleanup:
         text = clean_pp58_ocr_text(text)
-    # Hapus nomor halaman model "- 4 -" atau "-4-" dan kode SK di footer
     lines = []
     for line in text.splitlines():
         stripped = line.strip()
-        if re.fullmatch(r"[-_]\s*\d+\s*[-_]", stripped):
+        if re.fullmatch(r"[-_]\s*\d+\s*[-_]?", stripped) or re.fullmatch(r"\d+\s*-", stripped):
             continue
         if stripped.startswith("SK No "):
+            continue
+        if apply_ocr_cleanup and stripped in {"INDO", "mtrEIEI!N", "BUK I", "I"}:
             continue
         lines.append(line.rstrip())
     normalized = "\n".join(lines)
@@ -127,13 +170,17 @@ def load_curated_pdf_pages() -> list[Document]:
             raise FileNotFoundError(f"PDF regulasi tidak ditemukan: {pdf_path}")
 
         pdf_doc = pymupdf.open(pdf_path)
-        current_pasal = "Mukadimah"
         try:
             for start_page, end_page, section in spec.page_ranges:
-                if section.startswith("Lampiran"):
-                    current_pasal = section
-                elif section == "Penjelasan":
-                    current_pasal = "Penjelasan Umum"
+                is_lampiran = section.startswith("Lampiran")
+                is_penjelasan = section == "Penjelasan"
+                prefix = "Penjelasan " if is_penjelasan else ""
+                current_pasal = (
+                    section
+                    if is_lampiran
+                    else ("Penjelasan Umum" if is_penjelasan else "Mukadimah")
+                )
+                last_pasal_num = 0
 
                 for page_num in range(start_page, min(end_page, len(pdf_doc)) + 1):
                     raw_text = pdf_doc[page_num - 1].get_text()
@@ -141,19 +188,26 @@ def load_curated_pdf_pages() -> list[Document]:
                     if not text:
                         continue
 
-                    is_lampiran = section.startswith("Lampiran")
-                    found_pasals = (
-                        [] if is_lampiran else extract_valid_pasal_headings(text, spec.max_pasal)
-                    )
-                    if found_pasals:
-                        page_pasal = (
-                            found_pasals[0]
-                            if len(found_pasals) == 1
-                            else f"{found_pasals[0]} - {found_pasals[-1]}"
-                        )
-                        current_pasal = found_pasals[-1]
+                    if is_lampiran:
+                        page_pasal = section
+                        found_nums: list[int] = []
                     else:
-                        page_pasal = current_pasal
+                        found_nums, last_pasal_num = extract_monotonic_pasal_headings(
+                            text,
+                            max_pasal=spec.max_pasal,
+                            last_pasal_num=last_pasal_num,
+                            strict_sequential=not is_penjelasan,
+                        )
+                        if found_nums:
+                            if len(found_nums) == 1:
+                                page_pasal = f"{prefix}Pasal {found_nums[0]}"
+                            else:
+                                page_pasal = (
+                                    f"{prefix}Pasal {found_nums[0]} - Pasal {found_nums[-1]}"
+                                )
+                            current_pasal = f"{prefix}Pasal {found_nums[-1]}"
+                        else:
+                            page_pasal = current_pasal
 
                     docs.append(
                         Document(
@@ -161,7 +215,7 @@ def load_curated_pdf_pages() -> list[Document]:
                             metadata={
                                 "source": spec.filename,
                                 "regulasi": spec.regulasi,
-                                "max_pasal": spec.max_pasal,
+                                "valid_page_pasals": found_nums,
                                 "page": page_num,
                                 "section": section,
                                 "pasal_terdeteksi": page_pasal,
@@ -175,25 +229,39 @@ def load_curated_pdf_pages() -> list[Document]:
 
 
 def split_legal_documents(page_docs: list[Document]) -> list[Document]:
-    """Pecah dokumen per halaman menjadi chunk 1000/200 dengan menghormati batas Pasal/BAB."""
+    """Pecah halaman menjadi chunk 1000/200, buang fragmen <80 char, sisipkan contextual header."""
     splitter = RecursiveCharacterTextSplitter(
         chunk_size=1000,
         chunk_overlap=200,
         separators=["\nPasal ", "\nBAB ", "\n\n", "\n", " "],
     )
-    chunks = splitter.split_documents(page_docs)
+    raw_chunks = splitter.split_documents(page_docs)
 
-    # Perhalus pasal_terdeteksi di tingkat chunk bila chunk memuat heading Pasal sah
-    for idx, chunk in enumerate(chunks):
+    curated_chunks: list[Document] = []
+    for chunk in raw_chunks:
+        body = chunk.page_content.strip()
+        valid_page_pasals: list[int] = chunk.metadata.pop("valid_page_pasals", [])
+        if len(body) < MIN_CHUNK_CHARS:
+            continue
+
         section = chunk.metadata.get("section", "")
-        max_pasal = int(chunk.metadata.pop("max_pasal", 0))
-        if not section.startswith("Lampiran") and max_pasal > 0:
-            found = extract_valid_pasal_headings(chunk.page_content, max_pasal)
-            if found:
-                chunk.metadata["pasal_terdeteksi"] = found[0]
-        chunk.metadata["chunk_id"] = idx
+        prefix = "Penjelasan " if section == "Penjelasan" else ""
+        if valid_page_pasals:
+            for raw_line in body.splitlines():
+                m = PASAL_LINE_RE.match(raw_line.strip())
+                if m and int(m.group(1)) in valid_page_pasals:
+                    chunk.metadata["pasal_terdeteksi"] = f"{prefix}Pasal {int(m.group(1))}"
+                    break
 
-    return chunks
+        reg = chunk.metadata["regulasi"]
+        pasal = chunk.metadata["pasal_terdeteksi"]
+        page = chunk.metadata["page"]
+        header = f"[Regulasi: {reg} | Bagian: {section} | {pasal} | hlm. {page}]\n"
+        chunk.page_content = header + body
+        chunk.metadata["chunk_id"] = len(curated_chunks)
+        curated_chunks.append(chunk)
+
+    return curated_chunks
 
 
 @retry(stop=stop_after_attempt(5), wait=wait_exponential(multiplier=2, min=2, max=30), reraise=True)

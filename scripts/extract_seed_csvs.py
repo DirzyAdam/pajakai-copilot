@@ -241,6 +241,7 @@ def _clean_whitespace(text: str | None) -> str:
         return ""
     cleaned = re.sub(r"\s+", " ", text).strip()
     cleaned = re.sub(r"\s+-\s+", "-", cleaned)
+    cleaned = re.sub(r"\s+([,.;:])", r"\1", cleaned)
     return cleaned
 
 

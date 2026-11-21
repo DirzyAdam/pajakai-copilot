@@ -9,7 +9,7 @@ Asisten AI *agentic* untuk simulasi dan verifikasi **PPh 21 Pegawai Tetap Indone
 ## Status Pengembangan
 
 - [x] **Fase 0:** Persiapan Lingkungan (`uv` + Python 3.12), Tech Stack (Gemini + Groq), & Struktur Repositori Modular
-- [x] **Fase 1:** Kurasi Data Regulasi (PP 58/2023, PMK 168/2023, PMK 105/2025), *Hybrid RAG* (SQLite `sqlglot` + FAISS 311 chunk), & *Golden Dataset* LangSmith (`pajakai-golden-v1`, 45 kasus)
+- [x] **Fase 1:** Kurasi Data Regulasi (PP 58/2023, PMK 168/2023, PMK 105/2025), *Hybrid RAG* (SQLite `sqlglot` + FAISS 305 chunk), & *Golden Dataset* LangSmith (`pajakai-golden-v1`, 45 kasus)
 - [ ] **Fase 2:** Prompt Modular 7 Bagian, Skema Pydantic, Kalkulator Deterministik, & Frankfurter FX Wrapper
 - [ ] **Fase 3:** Orkestrasi LangGraph (`StateGraph` + *Reflection*) & Evaluasi 3 Lapis
 - [ ] **Fase 4:** Antarmuka Hybrid (FastAPI + Gradio MCP Server), Hardening Keamanan, & CI/CD

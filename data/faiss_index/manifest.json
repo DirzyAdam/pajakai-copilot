@@ -1,10 +1,10 @@
 {
   "total_pages_indexed": 93,
-  "total_chunks": 311,
+  "total_chunks": 305,
   "chunks_per_regulasi": {
-    "PP 58/2023": 21,
-    "PMK 168/2023": 242,
-    "PMK 105/2025": 48
+    "PP 58/2023": 19,
+    "PMK 168/2023": 240,
+    "PMK 105/2025": 46
   },
   "chunk_size": 1000,
   "chunk_overlap": 200,

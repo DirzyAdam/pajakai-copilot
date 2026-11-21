@@ -57,18 +57,27 @@ FORBIDDEN_EXPRESSION_TYPES: tuple[type[exp.Expression], ...] = (
     exp.CurrentDatabase,
 )
 
-FORBIDDEN_FUNCTIONS: frozenset[str] = frozenset(
+ALLOWED_FUNCTIONS: frozenset[str] = frozenset(
     {
-        "load_extension",
-        "sqlite_version",
-        "sqlite_source_id",
-        "sqlite_compileoption_used",
-        "sqlite_compileoption_get",
-        "randomblob",
-        "zeroblob",
+        "count",
+        "sum",
+        "avg",
+        "min",
+        "max",
+        "lower",
+        "upper",
+        "trim",
+        "coalesce",
+        "ifnull",
+        "round",
+        "abs",
+        "length",
+        "substr",
+        "cast",
     }
 )
 
+MAX_REFERENCED_TABLES = 2
 DEFAULT_MAX_LIMIT = 50
 DEFAULT_QUERY_TIMEOUT_SECONDS = 2.0
 
@@ -123,13 +132,28 @@ def validate_and_rewrite_sql(sql: str, max_limit: int = DEFAULT_MAX_LIMIT) -> st
                 f"Ekspresi SQL terlarang terdeteksi: {forbidden_type.__name__}."
             )
 
-    # Tolak fungsi sistem/DoS SQLite
-    for func_node in ast.find_all(exp.Anonymous, exp.Func):
+    # Strict Function Allowlist (menutup memory-bomb DoS seperti printf/char/zeroblob)
+    # Catatan: pada sqlglot 30.x, exp.Connector (AND/OR) mewarisi exp.Func sehingga dikecualikan.
+    for func_node in ast.find_all(exp.Func):
+        if isinstance(func_node, exp.Connector):
+            continue
         rendered_name = func_node.sql(dialect="sqlite").split("(", 1)[0].strip().lower()
-        func_name = (func_node.name or func_node.sql_name() or "").lower()
-        if func_name in FORBIDDEN_FUNCTIONS or rendered_name in FORBIDDEN_FUNCTIONS:
+        sql_name = (func_node.sql_name() or "").lower()
+        raw_name = (func_node.name or "").lower()
+        candidates = {n for n in (rendered_name, sql_name, raw_name) if n}
+        if not (candidates & ALLOWED_FUNCTIONS):
+            label = rendered_name or raw_name or sql_name or type(func_node).__name__
             raise SQLSecurityError(
-                f"Fungsi SQLite terlarang terdeteksi: '{rendered_name or func_name}'."
+                f"Fungsi SQL '{label}' tidak ada dalam allowlist fungsi yang diizinkan."
+            )
+
+    # Tolak CROSS JOIN atau comma-join implisit tanpa kondisi ON/USING (anti Cartesian DoS)
+    for join_node in ast.find_all(exp.Join):
+        kind = (join_node.args.get("kind") or "").upper()
+        has_condition = join_node.args.get("on") is not None or bool(join_node.args.get("using"))
+        if kind == "CROSS" or not has_condition:
+            raise SQLSecurityError(
+                "CROSS JOIN atau JOIN tanpa kondisi ON/USING dilarang untuk mencegah Cartesian DoS."
             )
 
     # Kumpulkan nama CTE lokal agar tidak dianggap tabel asing, tetapi tabel dalam CTE tetap dicek
@@ -139,6 +163,7 @@ def validate_and_rewrite_sql(sql: str, max_limit: int = DEFAULT_MAX_LIMIT) -> st
         if cte.alias_or_name
     }
 
+    referenced_table_count = 0
     referenced_tables: set[str] = set()
     alias_to_table: dict[str, str] = {}
     for table_node in ast.find_all(exp.Table):
@@ -153,6 +178,7 @@ def validate_and_rewrite_sql(sql: str, max_limit: int = DEFAULT_MAX_LIMIT) -> st
             raise SQLSecurityError(
                 f"Tabel '{table_node.name}' tidak ada dalam allowlist: {sorted(ALLOWED_TABLES)}."
             )
+        referenced_table_count += 1
         referenced_tables.add(tname)
         alias_to_table[tname] = tname
         if table_node.alias:
@@ -160,6 +186,11 @@ def validate_and_rewrite_sql(sql: str, max_limit: int = DEFAULT_MAX_LIMIT) -> st
 
     if not referenced_tables:
         raise SQLSecurityError("Kueri SELECT harus merujuk minimal satu tabel resmi pada pajak.db.")
+    if referenced_table_count > MAX_REFERENCED_TABLES:
+        raise SQLSecurityError(
+            f"Maksimal {MAX_REFERENCED_TABLES} referensi tabel per kueri "
+            f"(terdeteksi {referenced_table_count})."
+        )
 
     # Kumpulkan alias kolom dari klausa SELECT (diizinkan muncul di ORDER BY / GROUP BY)
     select_aliases = {

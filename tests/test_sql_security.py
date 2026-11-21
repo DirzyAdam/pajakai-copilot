@@ -73,6 +73,29 @@ class TestValidQueriesAndOfficialData:
 
         assert lookup_klu_dtp("99999") is None
 
+    def test_valid_join_and_allowed_functions(self) -> None:
+        res = execute_safe_sql(
+            """
+            SELECT p.kode_ptkp, t.tarif_persen
+            FROM ptkp_reference AS p
+            JOIN ter_rates AS t ON p.kategori_ter = t.kategori
+            WHERE LOWER(p.kode_ptkp) = 'tk/0'
+              AND 6000000 BETWEEN t.min_bruto AND t.max_bruto
+            """
+        )
+        assert res["row_count"] == 1
+        assert res["rows"][0]["tarif_persen"] == 0.75
+
+        agg = execute_safe_sql(
+            "SELECT MIN(tarif_persen) AS min_t, MAX(tarif_persen) AS max_t FROM ter_rates"
+        )
+        assert agg["rows"][0] == {"min_t": 0.0, "max_t": 34.0}
+
+        or_res = execute_safe_sql(
+            "SELECT kode_ptkp FROM ptkp_reference WHERE kode_ptkp = 'TK/0' OR kode_ptkp = 'K/3'"
+        )
+        assert {r["kode_ptkp"] for r in or_res["rows"]} == {"TK/0", "K/3"}
+
 
 class TestSQLInjectionBlocking:
     @pytest.mark.parametrize(
@@ -82,20 +105,40 @@ class TestSQLInjectionBlocking:
             "DELETE FROM ter_rates WHERE id = 1;",
             "UPDATE ptkp_reference SET nilai_ptkp_tahunan = 0;",
             "INSERT INTO klu_dtp_2026 VALUES ('99999','X','Y',1,'Z');",
+            "REPLACE INTO ptkp_reference VALUES ('X','A',1,'Y');",
             "ALTER TABLE ter_rates ADD COLUMN hacked TEXT;",
             "CREATE TABLE evil (id INT);",
             "ATTACH DATABASE 'evil.db' AS evil;",
+            "VACUUM;",
+            "EXPLAIN SELECT * FROM ter_rates;",
+            "EXPLAIN QUERY PLAN SELECT * FROM ter_rates;",
             "SELECT * FROM ter_rates; DROP TABLE ter_rates;--",
+            "SELECT kode_ptkp FROM ptkp_reference;; DROP TABLE ter_rates;",
             "SELECT * FROM sqlite_master;",
             "SELECT name FROM sqlite_schema WHERE type='table';",
+            "SELECT /* bypass */ * FROM sql/**/ite_master;",
+            "WITH cte AS (SELECT * FROM sqlite_master) SELECT * FROM cte;",
             "SELECT * FROM ptkp_reference WHERE kode_ptkp IN (SELECT name FROM sqlite_master);",
+            "SELECT (SELECT COUNT(*) FROM sqlite_schema) FROM ptkp_reference;",
             "PRAGMA table_info(ter_rates);",
             "PRAGMA query_only = OFF;",
             "SELECT * FROM ter_rates UNION SELECT 1, 'X', 0, 0, 0 FROM ptkp_reference;",
+            "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM c) SELECT x FROM c;",
             "SELECT * FROM unknown_table;",
             "SELECT secret_col FROM ptkp_reference;",
+            "SELECT ter_rates.tarif_persen FROM ptkp_reference;",
             "SELECT load_extension('evil.so') FROM ptkp_reference;",
             "SELECT sqlite_version() FROM ptkp_reference;",
+            "SELECT printf('%.*c', 100000000, 'a') FROM ptkp_reference;",
+            "SELECT char(65, 66, 67) FROM ptkp_reference;",
+            "SELECT hex(zeroblob(1000000)) FROM ptkp_reference;",
+            "SELECT a.id FROM ter_rates a, ter_rates b, ter_rates c LIMIT 10;",
+            "SELECT a.id FROM ter_rates a CROSS JOIN ptkp_reference b;",
+            (
+                "SELECT a.id FROM ter_rates a "
+                "JOIN ter_rates b ON a.id = b.id "
+                "JOIN ter_rates c ON b.id = c.id;"
+            ),
             "SELECT * FROM main.ter_rates;",
             "",
             "   ",
@@ -113,6 +156,10 @@ class TestAntiDoSAndReadOnlyLayer:
 
         rewritten_high_limit = validate_and_rewrite_sql("SELECT * FROM ter_rates LIMIT 500")
         assert "LIMIT 50" in rewritten_high_limit.upper()
+
+        for edge_limit in ("LIMIT -1", "LIMIT 0", "LIMIT 100+100"):
+            rewritten = validate_and_rewrite_sql(f"SELECT * FROM ter_rates {edge_limit}")
+            assert "LIMIT 50" in rewritten.upper()
 
         rewritten_low_limit = validate_and_rewrite_sql("SELECT * FROM ter_rates LIMIT 5")
         assert "LIMIT 5" in rewritten_low_limit.upper()
