@@ -1,0 +1,32 @@
+# Rahasia & Lingkungan Lokal
+.env
+.env.*
+!.env.example
+.venv/
+
+# Python & Tooling Caches
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+dist/
+build/
+*.egg-info/
+
+# SQLite Temporary / Runtime Checkpoint Files
+*.db-journal
+*.db-wal
+*.db-shm
+data/checkpoints.db
+data/checkpoints.db*
+
+# Dokumen Perencanaan Internal
+TO_DO_LIST/
+
+# OS & Editor Artifacts
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

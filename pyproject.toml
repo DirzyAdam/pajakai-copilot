@@ -1,0 +1,54 @@
+[project]
+name = "pajakai-copilot"
+version = "0.1.0"
+description = "Agentic AI Assistant untuk simulasi dan verifikasi PPh 21 Indonesia (PP 58/2023, PMK 168/2023, PMK 105/2025)"
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    # Orkestrasi AI & Provider LLM (Gemini + Groq)
+    "langchain>=0.3.20",
+    "langchain-community>=0.3.20",
+    "langchain-text-splitters>=0.3.7",
+    "langchain-google-genai>=2.1.0",
+    "langchain-groq>=0.3.0",
+    "langgraph>=0.4.0",
+    "langgraph-checkpoint-sqlite>=3.0.1",
+    "langgraph-checkpoint-postgres>=2.0.0",
+    "psycopg[binary,pool]>=3.2.0",
+    # RAG & Keamanan SQL
+    "faiss-cpu>=1.10.0",
+    "pymupdf>=1.25.0",
+    "sqlglot>=26.0.0",
+    "sqlalchemy>=2.0.38",
+    # Backend, UI & HTTP Resilience
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.34.0",
+    "gradio[mcp]>=5.32.0",
+    "httpx>=0.28.0",
+    "tenacity>=9.0.0",
+    # Konfigurasi & Observabilitas
+    "pydantic>=2.10.0",
+    "pydantic-settings>=2.8.0",
+    "python-dotenv>=1.0.1",
+    "langsmith>=0.3.0",
+]
+
+[dependency-groups]
+dev = [
+    "openevals>=0.1.0",
+    "agentevals>=0.0.7",
+    "pytest>=8.3.0",
+    "pytest-asyncio>=0.25.0",
+    "ruff>=0.9.0",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
