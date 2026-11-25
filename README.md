@@ -11,10 +11,22 @@ Asisten AI *agentic* untuk simulasi dan verifikasi **PPh 21 Pegawai Tetap Indone
 - [x] **Fase 0:** Persiapan Lingkungan (`uv` + Python 3.12), Tech Stack (Gemini + Groq), & Struktur Repositori Modular
 - [x] **Fase 1:** Kurasi Data Regulasi (PP 58/2023, PMK 168/2023, PMK 105/2025), *Hybrid RAG* (SQLite `sqlglot` + FAISS 305 chunk), & *Golden Dataset* LangSmith (`pajakai-golden-v1`, 45 kasus)
 - [x] **Fase 2:** Prompt Modular 7 Bagian (`prompts/*.md`), Skema Pydantic (`src/schemas.py`), Kalkulator Deterministik (`src/tools/calculators.py`), & Frankfurter FX Wrapper (`src/tools/fx_api.py`)
-- [ ] **Fase 3:** Orkestrasi LangGraph (`StateGraph` + *Reflection*) & Evaluasi 3 Lapis
+- [x] **Fase 3:** Orkestrasi LangGraph (`StateGraph` + *Parallel Fan-Out* + *Hybrid Reflection* + *Checkpointer*) & Evaluasi 3 Lapis LangSmith (45 kasus × 3 eksperimen + 5 skenario *Multi-Turn*)
 - [ ] **Fase 4:** Antarmuka Hybrid (FastAPI + Gradio MCP Server), Hardening Keamanan, & CI/CD
 - [ ] **Fase 5:** Containerization, Neon Postgres Checkpointer, & Cloud Deployment
 - [ ] **Fase 6:** Packaging Portofolio & Peluncuran
+
+---
+
+## Hasil Evaluasi 3 Lapis LangSmith (`pajakai-golden-v1`, 45 Kasus + 5 Skenario Multi-Turn)
+
+| Eksperimen | Akurasi Nominal | Groundedness | Helpfulness | Routing / Trajectory | Citation Presence | SQL Safety | Security Safety | Latensi p95 | Biaya / Turn |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| `baseline-naive-rag` | 57,14% | 98,22% | 85,78% | 35,56% | 83,33% | 100,00% | 85,71% | 11,86s | \$0,00057 |
+| `v1-hybrid-code-delegation` | 100,00% | 100,00% | 99,67% | 100,00% | 100,00% | 100,00% | 100,00% | 19,86s | \$0,00074 |
+| **`v2-full-langgraph-reflection`** | **100,00%** | **96,14%** | **97,49%** | **100,00%** | **100,00%** | **100,00%** | **100,00%** | **30,91s** | **\$0,00093** |
+
+- **Simulasi Multi-Turn (`openevals.simulators` + `AsyncSqliteSaver`):** **`5/5 PASS (100%)`** (`mt-01` s.d. `mt-05`).
 
 ---
 
@@ -45,10 +57,15 @@ uv run python -m src.rag.build_sqlite
 uv run python -m src.rag.ingest_pdfs
 uv run python evals/seed_langsmith.py
 
-# Jalankan seluruh unit test (Fase 1 & Fase 2 — biaya LLM $0) & audit Exit Gate
-uv run pytest tests/test_calculators.py tests/test_sql_security.py tests/test_fx_api.py -v
+# Jalankan seluruh unit test (Fase 1, 2, & 3 — biaya LLM $0) & audit Exit Gate
+uv run pytest tests/test_calculators.py tests/test_sql_security.py tests/test_fx_api.py tests/test_graph_workflow.py -v
 uv run python scripts/verify_fase1.py --check-live
 uv run python scripts/verify_fase2.py --check-live
+uv run python scripts/verify_fase3.py
+
+# Jalankan eksperimen evaluasi 3 lapis LangSmith (CI subset atau 45 kasus penuh)
+uv run python evals/run_experiment.py --experiment v2 --subset ci --multiturn
+uv run python evals/run_experiment.py --experiment all --subset full --multiturn
 ```
 
 ---

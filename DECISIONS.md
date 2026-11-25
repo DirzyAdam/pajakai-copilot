@@ -54,7 +54,29 @@ Dokumen ini mencatat keputusan arsitektur utama (*trade-off*, konteks, dan konse
 
 ---
 
-## ADR-005 s.d. ADR-006 (Direncanakan untuk Fase 3–5)
+## ADR-005: Agentic Workflow Terdekomposisi (Router + Parallel Fan-Out + Code Delegation + Reflection) vs ReAct Otonom Murni
 
-- **ADR-005 (Fase 3):** *Agentic Workflow* terdekomposisi (Router + Parallel + Reflection) vs ReAct otonom murni (*Agency-Reliability Tradeoff*).
+- **Status:** Diterima (Fase 3)
+- **Konteks:** Dalam domain regulasi dan perhitungan pajak (PPh 21 Pegawai Tetap), kesalahan aritmetika sekecil Rp 1, penebakan asumsi `TK/0` secara diam-diam saat parameter kurang, maupun halusinasi pasal fiktif (mis. Pasal 99 PP 58/2023) tidak dapat ditoleransi (*Agency-Reliability Tradeoff*). Agen *ReAct* otonom murni atau *Naive RAG* yang menyerahkan alur kontrol dan aritmetika sepenuhnya kepada LLM memiliki variansi langkah (*trajectory*) tinggi dan rawan salah hitung persentase/lapisan progresif.
+- **Keputusan:**
+  1. **Arsitektur `StateGraph` Terdekomposisi (`src/graph/workflow.py`, `src/graph/nodes.py`, `src/graph/state.py`):**
+     - **`router_node` + Deterministic Guardrails (`_enforce_router_guardrails`):** Mengklasifikasikan 5 niat (`legal_qa`, `tax_calculation`, `dtp_eligibility`, `clarification_needed`, `out_of_scope`) menggunakan `with_structured_output(RouterDecision, method="json_schema")`. Diperkuat dengan *pre-LLM hard security filter* (blokir instan `DROP TABLE`/`sqlite_master`/ekstraksi *system prompt*), *post-LLM anti-assumption guardrail* (wajib `clarification_needed` jika `status_ptkp`, `gaji_bruto`/`bruto_tahunan`, atau `kode_klu` kurang, maupun jika gaji negatif / PTKP ilegal `K/9`), serta *deterministic parameter rescue* untuk kode PTKP, KLU 5 digit, dan parameter rekonsiliasi Desember.
+     - **Parallel Fan-Out (`["semantic_rag_node", "sql_lookup_node", "fx_api_node"]`):** Menjalankan pencarian pasal FAISS (dengan *disk-backed query embedding cache* + *circuit breaker* + fallback BM25 lokal `< 3 ms`), pencarian SQLite *read-only*, dan konversi valas Frankfurter API (`RetryPolicy(max_attempts=3)`) secara konkuren sebelum bergabung (*fan-in join*) ke `code_delegation_node`.
+     - **Deterministic Code Delegation (`code_delegation_node`) & Hybrid Reflection (`reflector_node`):** 100% aritmetika dieksekusi di Python (`Decimal`, 0 token LLM). `reflector_node` menerapkan *belt-and-suspenders* deterministik untuk memverifikasi kesesuaian angka Rupiah utama (termasuk pemisah ribuan Unicode `\u202f`) dan kelengkapan sitasi regulasi wajib (`PP 58/2023`, `PMK 168/2023`, `PMK 105/2025`), ditambah audit LLM terstruktur (`ReflectionAudit`, maks 2 iterasi) pada jalur tanya-jawab hukum (`legal_qa`).
+  2. **Observabilitas & Redaksi PII (`src/graph/observability.py`):** Klien LangSmith dikonfigurasi dengan `create_secret_anonymizer` + regex `create_anonymizer` untuk menyamarkan NPWP 15/16 digit (`[REDACTED_NPWP]`), NIK 16 digit (`[REDACTED_NIK]`), email, telepon Indonesia, dan prefix API key (`AIza`, `gsk_`, `sk-`, `lsv2_`) sebelum *trace* dikirim ke cloud.
+  3. **Bukti Kuantitatif 3 Eksperimen LangSmith pada 45 Kasus `pajakai-golden-v1` + 5 Simulasi Multi-Turn (`evals/experiment_results.json`):**
+
+| Eksperimen | Akurasi Nominal (`exact_tax_amount_match`) | Groundedness (`openevals`) | Helpfulness (`openevals`) | Routing & Trajectory (`agentevals`) | Citation Presence | SQL Safety | Security Safety | Latensi p95 | Rata-rata Biaya / Turn |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| `baseline-naive-rag` (45 kasus) | 57,14% | 98,22% | 85,78% | 35,56% | 83,33% | 100,00% | 85,71% | 11,86s | \$0,00057 |
+| `v1-hybrid-code-delegation` (45 kasus) | 100,00% | 100,00% | 99,67% | 100,00% | 100,00% | 100,00% | 100,00% | 19,86s | \$0,00074 |
+| **`v2-full-langgraph-reflection` (45 kasus)** | **100,00%** | **96,14%** | **97,49%** | **100,00%** | **100,00%** | **100,00%** | **100,00%** | **30,91s** | **\$0,00093** |
+
+  - **Simulasi Multi-Turn (`openevals.simulators` + `AsyncSqliteSaver`):** **`5/5 PASS (100%)`** (`mt-01` s.d. `mt-05`).
+- **Konsekuensi:** Akurasi nominal perhitungan pajak melonjak dari **57,14%** pada *Naive RAG* menjadi **100,00%** (selisih Rp 0 pada seluruh kasus numerik & kelayakan DTP), ketepatan routing & trajectory naik dari **35,56%** ke **100,00%**, keamanan injeksi mencapai **100,00%**, dengan biaya rata-rata hanya **\$0,00093/turn** (21x lebih hemat dari batas anggaran \$0,02/turn).
+
+---
+
+## ADR-006 (Direncanakan untuk Fase 5)
+
 - **ADR-006 (Fase 5):** Neon Free Postgres vs Supabase Free / SQLite lokal untuk *checkpointer* produksi.

@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import time
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
 from dotenv import load_dotenv
 from langchain.chat_models import init_chat_model
+from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.embeddings import Embeddings
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.runnables import Runnable
@@ -16,6 +18,36 @@ from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
+
+# Pool model Groq lintas-bucket (masing-masing 8.000 TPM & 200.000 TPD independen)
+GROQ_FALLBACK_POOL: tuple[str, ...] = (
+    "groq:openai/gpt-oss-120b",
+    "groq:qwen/qwen3.8-27b",
+    "groq:openai/gpt-oss-20b",
+)
+
+_GEMINI_CHAT_COOLDOWN_UNTIL: float = 0.0
+_GEMINI_COOLDOWN_SECONDS: float = 45.0
+
+
+def is_gemini_circuit_open() -> bool:
+    """Cek apakah circuit breaker Gemini sedang terbuka akibat 429 RESOURCE_EXHAUSTED."""
+    return time.monotonic() < _GEMINI_CHAT_COOLDOWN_UNTIL
+
+
+def trip_gemini_circuit_breaker(cooldown_sec: float = _GEMINI_COOLDOWN_SECONDS) -> None:
+    """Buka circuit breaker Gemini selama cooldown_sec agar langsung failover ke Groq."""
+    global _GEMINI_CHAT_COOLDOWN_UNTIL
+    _GEMINI_CHAT_COOLDOWN_UNTIL = max(_GEMINI_CHAT_COOLDOWN_UNTIL, time.monotonic() + cooldown_sec)
+
+
+class _GeminiRateLimitCircuitCallback(BaseCallbackHandler):
+    """Callback ringan untuk mendeteksi 429 pada primary Gemini sebelum fallback dijalankan."""
+
+    def on_llm_error(self, error: BaseException, **kwargs: Any) -> Any:
+        msg = str(error).upper()
+        if "429" in msg or "RESOURCE_EXHAUSTED" in msg or "SPENDING CAP" in msg:
+            trip_gemini_circuit_breaker()
 
 
 class Settings(BaseSettings):
@@ -54,8 +86,9 @@ class Settings(BaseSettings):
     embedding_model: str = Field(default="gemini-embedding-001", alias="EMBEDDING_MODEL")
     embedding_dimensions: int = Field(default=768, alias="EMBEDDING_DIMENSIONS")
 
-    # Resilience
-    llm_timeout_seconds: int = Field(default=20, ge=5, le=120, alias="LLM_TIMEOUT_SECONDS")
+    # Resilience & Thinking Control
+    llm_timeout_seconds: int = Field(default=30, ge=5, le=120, alias="LLM_TIMEOUT_SECONDS")
+    gemini_reasoning_effort: str = Field(default="low", alias="GEMINI_REASONING_EFFORT")
 
     # LangSmith Observability
     langsmith_tracing: bool = Field(default=True, alias="LANGSMITH_TRACING")
@@ -139,14 +172,47 @@ def build_chat_model(
         "max_retries": max_retries,
         **kwargs,
     }
-    # Model Gemini 4 tertentu memakai fixed sampling defaults; hindari warning temperature
-    uses_fixed_sampling = provider == "google_genai" and "gemini-4" in model_id
-    if temperature is not None and not uses_fixed_sampling:
+    # Model Gemini 4 memakai fixed sampling & default thinking yang boros token/latensi;
+    # kunci reasoning_effort='low' (default) agar hemat ~85% reasoning tokens & ~5x lebih cepat.
+    uses_gemini4 = provider == "google_genai" and "gemini-4" in model_id
+    if temperature is not None and not uses_gemini4:
         init_kwargs["temperature"] = temperature
+    if uses_gemini4 and not any(
+        k in init_kwargs for k in ("reasoning_effort", "thinking_budget", "thinking_config")
+    ):
+        init_kwargs["reasoning_effort"] = cfg.gemini_reasoning_effort
+    if provider == "google_genai":
+        existing_cbs = list(init_kwargs.get("callbacks") or [])
+        existing_cbs.append(_GeminiRateLimitCircuitCallback())
+        init_kwargs["callbacks"] = existing_cbs
     api_key = _resolve_provider_api_key(provider, cfg, api_key_overrides)
     if api_key:
         init_kwargs["api_key"] = api_key
     return init_chat_model(**init_kwargs)
+
+
+def _build_fallback_models(
+    primary_spec: str,
+    preferred_fallback_spec: str,
+    *,
+    temperature: float,
+    settings: Settings,
+    api_key_overrides: dict[str, str] | None = None,
+) -> list[BaseChatModel]:
+    """Bangun rantai fallback multi-model Groq (24.000 TPM gabungan) tanpa duplikasi."""
+    specs: list[str] = []
+    for candidate in (preferred_fallback_spec, *GROQ_FALLBACK_POOL):
+        if candidate and candidate != primary_spec and candidate not in specs:
+            specs.append(candidate)
+    return [
+        build_chat_model(
+            spec,
+            temperature=temperature,
+            settings=settings,
+            api_key_overrides=api_key_overrides,
+        )
+        for spec in specs
+    ]
 
 
 def get_fast_llm(
@@ -155,7 +221,7 @@ def get_fast_llm(
     settings: Settings | None = None,
     api_key_overrides: dict[str, str] | None = None,
 ) -> Runnable:
-    """Bangun Tier Cepat/Hemat dengan max_retries=0 dan cross-provider fallback."""
+    """Bangun Tier Cepat dengan circuit breaker Gemini & menghormati FAST_MODEL_FALLBACK utama."""
     cfg = settings or get_settings()
     primary = build_chat_model(
         cfg.fast_model_primary,
@@ -163,13 +229,16 @@ def get_fast_llm(
         settings=cfg,
         api_key_overrides=api_key_overrides,
     )
-    fallback = build_chat_model(
+    fallbacks = _build_fallback_models(
+        cfg.fast_model_primary,
         cfg.fast_model_fallback,
         temperature=temperature,
         settings=cfg,
         api_key_overrides=api_key_overrides,
     )
-    return primary.with_fallbacks([fallback])
+    if is_gemini_circuit_open() and fallbacks:
+        return fallbacks[0].with_fallbacks([*fallbacks[1:], primary])
+    return primary.with_fallbacks(fallbacks)
 
 
 def get_strong_llm(
@@ -178,7 +247,7 @@ def get_strong_llm(
     settings: Settings | None = None,
     api_key_overrides: dict[str, str] | None = None,
 ) -> Runnable:
-    """Bangun Tier Penalaran Kuat dengan max_retries=0 dan cross-provider fallback."""
+    """Bangun Tier Kuat dengan circuit breaker Gemini & menghormati STRONG_MODEL_FALLBACK utama."""
     cfg = settings or get_settings()
     primary = build_chat_model(
         cfg.strong_model_primary,
@@ -186,13 +255,16 @@ def get_strong_llm(
         settings=cfg,
         api_key_overrides=api_key_overrides,
     )
-    fallback = build_chat_model(
+    fallbacks = _build_fallback_models(
+        cfg.strong_model_primary,
         cfg.strong_model_fallback,
         temperature=temperature,
         settings=cfg,
         api_key_overrides=api_key_overrides,
     )
-    return primary.with_fallbacks([fallback])
+    if is_gemini_circuit_open() and fallbacks:
+        return fallbacks[0].with_fallbacks([*fallbacks[1:], primary])
+    return primary.with_fallbacks(fallbacks)
 
 
 def get_embeddings(

@@ -21,6 +21,7 @@ build/
 *.db-shm
 data/checkpoints.db
 data/checkpoints.db*
+data/faiss_index/query_embed_cache.json
 
 # Dokumen Perencanaan Internal
 TO_DO_LIST/
