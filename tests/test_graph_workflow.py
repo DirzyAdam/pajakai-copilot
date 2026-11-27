@@ -176,8 +176,12 @@ class TestStateGuardrailsAndEvaluators:
 
     def test_config_honors_preferred_fallback_first(self) -> None:
         cfg = get_settings()
-        fast = get_fast_llm(settings=cfg)
-        strong = get_strong_llm(settings=cfg)
+        dummy_keys = {
+            "google_genai": "AIzaSyDummyKeyForOfflineUnitTest123456",
+            "groq": "gsk_DummyKeyForOfflineUnitTest123456",
+        }
+        fast = get_fast_llm(settings=cfg, api_key_overrides=dummy_keys)
+        strong = get_strong_llm(settings=cfg, api_key_overrides=dummy_keys)
         _, expected_fb_id = cfg.fast_model_fallback.split(":", 1)
         assert expected_fb_id in str(fast.fallbacks[0].model_name)
         assert expected_fb_id in str(strong.fallbacks[0].model_name)
