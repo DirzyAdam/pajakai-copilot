@@ -113,6 +113,36 @@ class Settings(BaseSettings):
         alias="LOCAL_CHECKPOINT_DB_PATH",
     )
 
+    # UI, Queue & Public Demo Rate Limiting (Fase 4)
+    rate_limit_per_ip_per_hour: int = Field(
+        default=15,
+        ge=1,
+        le=1000,
+        alias="RATE_LIMIT_PER_IP_PER_HOUR",
+    )
+    byok_rate_limit_per_ip_per_hour: int = Field(
+        default=60,
+        ge=1,
+        le=2000,
+        alias="BYOK_RATE_LIMIT_PER_IP_PER_HOUR",
+    )
+    gradio_queue_max_size: int = Field(
+        default=15,
+        ge=1,
+        le=200,
+        alias="GRADIO_QUEUE_MAX_SIZE",
+    )
+    gradio_concurrency_limit: int = Field(
+        default=5,
+        ge=1,
+        le=50,
+        alias="GRADIO_CONCURRENCY_LIMIT",
+    )
+    trust_proxy_headers: bool = Field(
+        default=False,
+        alias="TRUST_PROXY_HEADERS",
+    )
+
 
 def parse_model_spec(model_spec: str) -> tuple[str, str]:
     """Pisahkan '<model_provider>:<model_id>' secara aman untuk model ID yang mengandung '/'."""

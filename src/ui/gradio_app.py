@@ -1,0 +1,1352 @@
+"""Antarmuka Gradio 6.32 PajakAI Copilot: Chat Streaming v2, Kalkulator $0, BYOK, & MCP Server."""
+
+from __future__ import annotations
+
+import json
+import time
+import uuid
+from collections.abc import AsyncIterator, Callable
+from functools import partial
+from typing import Any
+
+import gradio as gr
+from pydantic import ValidationError
+
+from src.config import get_settings
+from src.graph.workflow import stream_agent_turn
+from src.rag.sql_engine import execute_safe_sql
+from src.schemas import TaxUserInput
+from src.ui.chat_history import (
+    build_history_radio_choices,
+    clear_all_sessions,
+    delete_session,
+    deserialize_chat_messages,
+    get_session_by_id,
+    normalize_sessions,
+    upsert_session,
+)
+from src.ui.mcp_tools import (
+    cari_pasal_pph21,
+    cek_kelayakan_dtp_2026,
+    hitung_pph21_ter,
+    hitung_rekonsiliasi_desember,
+)
+from src.ui.rate_limiter import (
+    SlidingWindowRateLimiter,
+    build_api_key_overrides,
+    extract_client_ip,
+)
+from src.ui.theme import (
+    CHAT_WELCOME_PLACEHOLDER_HTML,
+    CUSTOM_CSS,
+    DISCLAIMER_STRIP_HTML,
+    HERO_HEADER_HTML,
+    MCP_SNIPPET_JSON,
+    NODE_DISPLAY_META,
+    PTKP_DROPDOWN_CHOICES,
+    format_idr,
+    format_node_label,
+    render_december_slip_html,
+    render_dtp_slip_html,
+    render_ter_slip_html,
+    render_validation_error_html,
+)
+
+EXAMPLE_PROMPTS: tuple[tuple[str, str], ...] = (
+    (
+        "📊 Simulasi TER + THR",
+        "Gaji pokok saya Rp 10.000.000/bulan dan bulan Maret menerima THR Rp 10.000.000, "
+        "status PTKP K/0. Berapa potongan PPh 21 bulan Maret?",
+    ),
+    (
+        "💱 Gaji Valas USD (FX Live)",
+        "Gaji bulanan saya USD 1,500 dengan status PTKP K/0. Tolong hitung estimasi PPh 21 "
+        "bulanannya dalam Rupiah.",
+    ),
+    (
+        "🏭 Cek Insentif DTP 2026",
+        "Saya bekerja di pabrik tekstil dengan kode KLU 13111, gaji bruto tetap "
+        "Rp 8.500.000/bulan, status TK/0. Apakah saya layak mendapat insentif PPh 21 DTP 2026?",
+    ),
+    (
+        "📖 Tanya Pasal Biaya Jabatan",
+        "Bagaimana perlakuan biaya jabatan dan iuran pensiun saat menghitung PPh 21 bulanan "
+        "dengan TER dibandingkan saat rekonsiliasi Masa Pajak Terakhir Desember?",
+    ),
+)
+
+CHAT_STARTER_EXAMPLES: list[dict[str, str]] = [
+    {
+        "display_text": "📊 Simulasi TER + THR — Gaji Rp 10 jt + THR Rp 10 jt (K/0)",
+        "text": EXAMPLE_PROMPTS[0][1],
+    },
+    {
+        "display_text": "💱 Gaji Valas USD — USD 1.500/bulan status K/0 (Kurs Live)",
+        "text": EXAMPLE_PROMPTS[1][1],
+    },
+    {
+        "display_text": "🏭 Cek Insentif DTP 2026 — Pabrik Tekstil KLU 13111 · Rp 8,5 jt",
+        "text": EXAMPLE_PROMPTS[2][1],
+    },
+    {
+        "display_text": "📖 Tanya Pasal Biaya Jabatan — TER Bulanan vs Desember",
+        "text": EXAMPLE_PROMPTS[3][1],
+    },
+]
+
+TER_SALARY_PRESETS: tuple[tuple[str, int], ...] = (
+    ("Rp 6 Jt", 6_000_000),
+    ("Rp 8,5 Jt", 8_500_000),
+    ("Rp 10 Jt", 10_000_000),
+    ("Rp 15 Jt", 15_000_000),
+    ("Rp 25 Jt", 25_000_000),
+)
+
+DTP_SALARY_PRESETS: tuple[tuple[str, int], ...] = (
+    ("Rp 6 Jt", 6_000_000),
+    ("Rp 8,5 Jt", 8_500_000),
+    ("Rp 10 Jt (Batas)", 10_000_000),
+    ("Rp 12 Jt (> Batas)", 12_000_000),
+)
+
+
+def _fmt_rp(val: int | float) -> str:
+    return format_idr(val)
+
+
+def _format_ter_readout(gaji_bruto: float, thr: float) -> str:
+    gaji_v = float(gaji_bruto or 0)
+    thr_v = float(thr or 0)
+    total_v = gaji_v + thr_v
+    return (
+        "<div class='pajakai-readout'>"
+        f"<span>Gaji: <strong>{format_idr(gaji_v)}</strong> · "
+        f"THR/Bonus: <strong>{format_idr(thr_v)}</strong></span>"
+        f"<span>Total Bruto: <strong>{format_idr(total_v)}</strong></span>"
+        "</div>"
+    )
+
+
+def _format_dtp_readout(gaji_tetap: float, thr: float, kode_klu: str) -> str:
+    gaji_v = float(gaji_tetap or 0)
+    thr_v = float(thr or 0)
+    klu_clean = (kode_klu or "").strip() or "-"
+    batas_note = "≤ Rp 10 jt" if gaji_v <= 10_000_000 else "> Rp 10 jt"
+    return (
+        "<div class='pajakai-readout'>"
+        f"<span>Bruto Tetap: <strong>{format_idr(gaji_v)}</strong> ({batas_note}) · "
+        f"THR: <strong>{format_idr(thr_v)}</strong></span>"
+        f"<span>KLU: <strong>{klu_clean}</strong></span>"
+        "</div>"
+    )
+
+
+def _format_dec_readout(
+    bruto_tahunan: float,
+    dipotong_jan_nov: float,
+    bulan_kerja: int,
+) -> str:
+    bruto_v = float(bruto_tahunan or 0)
+    jannov_v = float(dipotong_jan_nov or 0)
+    bln = int(bulan_kerja or 12)
+    return (
+        "<div class='pajakai-readout'>"
+        f"<span>Bruto Setahun: <strong>{format_idr(bruto_v)}</strong> ({bln} bln)</span>"
+        f"<span>Dipotong Jan–Nov: <strong>{format_idr(jannov_v)}</strong></span>"
+        "</div>"
+    )
+
+
+def _build_reasoning_summary(
+    step_lines: list[str],
+    *,
+    intent: str | None,
+    sql_queries: list[str],
+    fx_info: Any,
+    calc_res: dict[str, Any] | None,
+    audit: Any,
+) -> str:
+    """Susun isi panel accordion transparan setelah giliran LangGraph selesai."""
+    blocks: list[str] = []
+    if step_lines:
+        blocks.append("**Tahapan Eksekusi Agen:**\n" + "\n".join(step_lines))
+    if intent:
+        blocks.append(f"**Klasifikasi Niat (`router_node`):** `{intent}`")
+    if fx_info is not None and getattr(fx_info, "success", False):
+        blocks.append(
+            f"**Kurs Frankfurter API:** `1 {fx_info.base_currency} = "
+            f"{format_idr(fx_info.exchange_rate or 0)}` (tanggal `{fx_info.rate_date}`) "
+            f"→ **{format_idr(fx_info.amount_idr or 0)}**"
+        )
+    if sql_queries:
+        formatted_sql = "\n".join(f"- `{q}`" for q in sql_queries)
+        blocks.append(f"**Kueri SQLite Tervalidasi (`sqlglot`):**\n{formatted_sql}")
+    if isinstance(calc_res, dict) and calc_res.get("calc_type"):
+        ctype = calc_res["calc_type"]
+        if ctype == "ter_monthly":
+            blocks.append(
+                "**Output Kalkulator Python (`Decimal`):** "
+                f"TER Kategori `{calc_res['kategori_ter']}` (`{calc_res['tarif_ter_persen']}%`) → "
+                f"PPh 21 = **{format_idr(calc_res['pph21_bulanan'])}**"
+            )
+        elif ctype == "december_reconciliation":
+            blocks.append(
+                "**Output Kalkulator Python (`Decimal`):** "
+                f"PKP `{format_idr(calc_res['pkp_tahunan'])}` → PPh Desember = "
+                f"**{format_idr(calc_res['pph21_desember'])}** "
+                f"(`{calc_res['status_rekonsiliasi']}`)"
+            )
+        elif ctype == "dtp_2026":
+            verdict = "LAYAK DTP 2026" if calc_res.get("is_eligible_dtp") else "TIDAK LAYAK DTP"
+            blocks.append(
+                f"**Output Kalkulator Python (`Decimal`):** Status **{verdict}** | "
+                f"DTP Pemerintah = **{format_idr(calc_res['pph21_ditanggung_pemerintah'])}**"
+            )
+    if audit is not None:
+        approved = getattr(audit, "is_approved", True)
+        badge = "Disetujui Auditor" if approved else "Direvisi Maksimum"
+        blocks.append(f"**Audit Refleksi (`reflector_node`):** `{badge}`")
+
+    return "\n\n".join(blocks) if blocks else "Diproses langsung oleh guardrail deterministik."
+
+
+def _save_byok_session(
+    google_key: str,
+    groq_key: str,
+) -> tuple[dict[str, str], str, str, str]:
+    """Simpan kunci BYOK hanya di memori gr.State sesi tab dan kosongkan kotak teks."""
+    overrides = build_api_key_overrides(google_key, groq_key) or {}
+    if not overrides:
+        return (
+            {},
+            "",
+            "",
+            "ℹ️ Mode standar aktif (kuota demo server: maks 15 permintaan/jam).",
+        )
+    providers = ", ".join(sorted(overrides.keys()))
+    return (
+        overrides,
+        "",
+        "",
+        f"✅ Kunci BYOK aktif di memori sesi (`{providers}`). Tidak disimpan ke disk/log.",
+    )
+
+
+def _clear_byok_session() -> tuple[dict[str, str], str, str, str]:
+    return (
+        {},
+        "",
+        "",
+        "🔒 Kunci BYOK telah dihapus dari memori sesi. Kembali ke mode demo server.",
+    )
+
+
+def _reset_chat_session() -> tuple[list[Any], str, str]:
+    new_tid = str(uuid.uuid4())
+    return [], new_tid, f"**Sesi Aktif:** `{new_tid[:8]}...`"
+
+
+def _build_history_panel_updates(
+    sessions: Any,
+    active_tid: str | None,
+    query: str = "",
+) -> tuple[Any, Any, Any]:
+    """Hasilkan update konsisten untuk gr.Radio riwayat, teks kosong, dan baris aksi."""
+    all_sessions = normalize_sessions(sessions)
+    choices = build_history_radio_choices(all_sessions, query)
+    valid_ids = {tid for _, tid in choices}
+    selected = active_tid if active_tid in valid_ids else None
+
+    if not all_sessions:
+        empty_html = (
+            "<div class='pajakai-history-empty'>"
+            "Belum ada riwayat tersimpan. Mulai percakapan untuk menyimpan otomatis "
+            "secara privat di browser ini."
+            "</div>"
+        )
+        return (
+            gr.update(choices=[], value=None, visible=False),
+            gr.update(value=empty_html, visible=True),
+            gr.update(visible=False),
+        )
+
+    if not choices:
+        empty_html = (
+            "<div class='pajakai-history-empty'>"
+            "Tidak ada riwayat yang cocok dengan kata kunci pencarian Anda."
+            "</div>"
+        )
+        return (
+            gr.update(choices=[], value=None, visible=False),
+            gr.update(value=empty_html, visible=True),
+            gr.update(visible=True),
+        )
+
+    return (
+        gr.update(choices=choices, value=selected, visible=True),
+        gr.update(visible=False),
+        gr.update(visible=True),
+    )
+
+
+def _start_new_chat_with_history() -> tuple[Any, list[Any], str, str, Any]:
+    """Mulai percakapan baru di Tab 1 tanpa menghapus riwayat sesi sebelumnya."""
+    empty_hist, new_tid, sess_lbl = _reset_chat_session()
+    return gr.Tabs(selected="tab_chat"), empty_hist, new_tid, sess_lbl, gr.update(value=None)
+
+
+def _select_history_session(
+    selected_tid: str | None,
+    sessions: Any,
+) -> tuple[Any, list[Any], str, str]:
+    """Pulihkan percakapan lama + thread_id LangGraph saat item riwayat diklik."""
+    sess = get_session_by_id(sessions, selected_tid)
+    if not sess:
+        return (
+            gr.Tabs(selected="tab_chat"),
+            [],
+            str(uuid.uuid4()),
+            "**Sesi Aktif:** Sesi baru",
+        )
+    restored = deserialize_chat_messages(sess.get("messages", []))
+    tid = str(sess["thread_id"])
+    title = str(sess.get("title") or "Percakapan PPh 21")
+    return (
+        gr.Tabs(selected="tab_chat"),
+        restored,
+        tid,
+        f"**Sesi Aktif:** `{tid[:8]}...` · {title}",
+    )
+
+
+def _delete_active_session(
+    active_tid: str,
+    selected_radio_tid: str | None,
+    sessions: Any,
+    query: str,
+) -> tuple[list[dict[str, Any]], list[Any], str, str, Any, Any, Any]:
+    """Hapus sesi yang sedang aktif/dipilih lalu muat sesi tersisa teratas bila ada."""
+    target_tid = selected_radio_tid or active_tid
+    remaining = delete_session(sessions, target_tid)
+    if remaining:
+        nxt = remaining[0]
+        next_tid = str(nxt["thread_id"])
+        next_msgs = deserialize_chat_messages(nxt.get("messages", []))
+        next_lbl = f"**Sesi Aktif:** `{next_tid[:8]}...` · {nxt['title']}"
+    else:
+        next_msgs, next_tid, next_lbl = _reset_chat_session()
+
+    radio_upd, empty_upd, actions_upd = _build_history_panel_updates(
+        remaining, next_tid if remaining else None, query
+    )
+    return remaining, next_msgs, next_tid, next_lbl, radio_upd, empty_upd, actions_upd
+
+
+def _clear_all_history_sessions() -> tuple[
+    list[dict[str, Any]],
+    list[Any],
+    str,
+    str,
+    Any,
+    Any,
+    Any,
+]:
+    """Bersihkan seluruh riwayat percakapan browser dan mulai sesi baru bersih."""
+    cleared = clear_all_sessions()
+    empty_msgs, new_tid, sess_lbl = _reset_chat_session()
+    radio_upd, empty_upd, actions_upd = _build_history_panel_updates(cleared, None, "")
+    return cleared, empty_msgs, new_tid, sess_lbl, radio_upd, empty_upd, actions_upd
+
+
+def _run_quick_ter(gaji_bruto: float, thr: float, status_ptkp: str) -> tuple[str, dict[str, Any]]:
+    res = hitung_pph21_ter(
+        gaji_bruto=float(gaji_bruto or 0),
+        status_ptkp=status_ptkp,
+        tunjangan_atau_thr=float(thr or 0),
+    )
+    if res.get("status") != "ok":
+        return render_validation_error_html(str(res.get("message", "Input tidak valid."))), res
+    return render_ter_slip_html(res), res
+
+
+def _run_quick_ter_panel(
+    gaji_bruto: float,
+    thr: float,
+    status_ptkp: str,
+) -> tuple[str, str, dict[str, Any]]:
+    slip_html, res = _run_quick_ter(gaji_bruto, thr, status_ptkp)
+    return _format_ter_readout(gaji_bruto, thr), slip_html, res
+
+
+def _run_quick_dtp(
+    gaji_tetap: float,
+    thr: float,
+    status_ptkp: str,
+    kode_klu: str,
+) -> tuple[str, dict[str, Any]]:
+    res = cek_kelayakan_dtp_2026(
+        penghasilan_bruto_tetap=float(gaji_tetap or 0),
+        status_ptkp=status_ptkp,
+        kode_klu=(kode_klu or "").strip(),
+        penghasilan_tidak_teratur=float(thr or 0),
+    )
+    if res.get("status") != "ok":
+        return render_validation_error_html(str(res.get("message", "Input tidak valid."))), res
+    return render_dtp_slip_html(res), res
+
+
+def _run_quick_dtp_panel(
+    gaji_tetap: float,
+    thr: float,
+    status_ptkp: str,
+    kode_klu: str,
+) -> tuple[str, str, dict[str, Any]]:
+    slip_html, res = _run_quick_dtp(gaji_tetap, thr, status_ptkp, kode_klu)
+    return _format_dtp_readout(gaji_tetap, thr, kode_klu), slip_html, res
+
+
+def _run_quick_december(
+    bruto_tahunan: float,
+    status_ptkp: str,
+    dipotong_jan_nov: float,
+    iuran_pensiun: float,
+    zakat_tahunan: float,
+    bulan_kerja: int,
+) -> tuple[str, dict[str, Any]]:
+    res = hitung_rekonsiliasi_desember(
+        bruto_tahunan=int(round(bruto_tahunan or 0)),
+        status_ptkp=status_ptkp,
+        total_pph21_dipotong_jan_nov=int(round(dipotong_jan_nov or 0)),
+        iuran_pensiun_tahunan=int(round(iuran_pensiun or 0)),
+        zakat_tahunan=int(round(zakat_tahunan or 0)),
+        jumlah_bulan_bekerja=int(bulan_kerja or 12),
+    )
+    if res.get("status") != "ok":
+        return render_validation_error_html(str(res.get("message", "Input tidak valid."))), res
+    return render_december_slip_html(res), res
+
+
+def _run_quick_december_panel(
+    bruto_tahunan: float,
+    status_ptkp: str,
+    dipotong_jan_nov: float,
+    iuran_pensiun: float,
+    zakat_tahunan: float,
+    bulan_kerja: int,
+) -> tuple[str, str, dict[str, Any]]:
+    slip_html, res = _run_quick_december(
+        bruto_tahunan,
+        status_ptkp,
+        dipotong_jan_nov,
+        iuran_pensiun,
+        zakat_tahunan,
+        bulan_kerja,
+    )
+    return _format_dec_readout(bruto_tahunan, dipotong_jan_nov, bulan_kerja), slip_html, res
+
+
+def _search_klu_table(keyword: str) -> list[list[Any]]:
+    kw = (keyword or "").strip()
+    if not kw:
+        sql_res = execute_safe_sql(
+            "SELECT kode_klu, nama_sektor, deskripsi_klu FROM klu_dtp_2026 "
+            "ORDER BY kode_klu ASC LIMIT 20"
+        )
+    else:
+        sql_res = execute_safe_sql(
+            "SELECT kode_klu, nama_sektor, deskripsi_klu FROM klu_dtp_2026 "
+            "WHERE kode_klu LIKE :p OR nama_sektor LIKE :p OR deskripsi_klu LIKE :p "
+            "ORDER BY kode_klu ASC LIMIT 30",
+            params={"p": f"%{kw}%"},
+        )
+    return [[r["kode_klu"], r["nama_sektor"], r["deskripsi_klu"]] for r in sql_res["rows"]]
+
+
+def _pick_klu_from_table(evt: gr.SelectData) -> str:
+    """Ambil kode KLU 5 digit dari baris yang diklik pengguna pada tabel direktori."""
+    if evt.row_value and len(evt.row_value) > 0:
+        return str(evt.row_value[0]).strip()
+    return str(evt.value or "").strip()
+
+
+def _extract_starter_prompt(evt: gr.SelectData) -> str:
+    """Ambil teks prompt penuh saat pengguna mengklik kartu starter pada gr.Chatbot."""
+    val = evt.value
+    if isinstance(val, dict):
+        return str(val.get("text") or val.get("display_text") or "")
+    return str(val or "")
+
+
+def _set_preset_amount(amount: int) -> int:
+    return amount
+
+
+def _build_ter_handoff_prompt(gaji_bruto: float, thr: float, status_ptkp: str) -> str:
+    gaji_s = format_idr(float(gaji_bruto or 0))
+    thr_v = float(thr or 0)
+    thr_part = f" dan THR/bonus {format_idr(thr_v)}" if thr_v > 0 else ""
+    return (
+        f"Tolong jelaskan rincian perhitungan PPh 21 bulanan (TER) dan dasar pasal resminya "
+        f"untuk gaji bruto {gaji_s}{thr_part} dengan status PTKP {status_ptkp}."
+    )
+
+
+def _build_dtp_handoff_prompt(
+    gaji_tetap: float,
+    thr: float,
+    status_ptkp: str,
+    kode_klu: str,
+) -> str:
+    gaji_s = format_idr(float(gaji_tetap or 0))
+    thr_v = float(thr or 0)
+    thr_part = f" ditambah THR {format_idr(thr_v)}" if thr_v > 0 else ""
+    klu = (kode_klu or "").strip() or "13111"
+    return (
+        f"Saya bekerja di perusahaan dengan kode KLU {klu}, gaji bruto tetap {gaji_s}/bulan"
+        f"{thr_part}, status PTKP {status_ptkp}. Tolong jelaskan kelayakan insentif PPh 21 "
+        f"DTP 2026 serta dasar pasal PMK 105/2025-nya."
+    )
+
+
+def _build_dec_handoff_prompt(
+    bruto_tahunan: float,
+    status_ptkp: str,
+    dipotong_jan_nov: float,
+    iuran_pensiun: float,
+    zakat_tahunan: float,
+    bulan_kerja: int,
+) -> str:
+    bruto_s = format_idr(float(bruto_tahunan or 0))
+    jannov_s = format_idr(float(dipotong_jan_nov or 0))
+    pensiun_s = format_idr(float(iuran_pensiun or 0))
+    zakat_v = float(zakat_tahunan or 0)
+    zakat_part = f", zakat wajib {format_idr(zakat_v)}" if zakat_v > 0 else ""
+    return (
+        f"Tolong jelaskan langkah rekonsiliasi PPh 21 Masa Pajak Desember beserta dasar pasal "
+        f"resminya untuk penghasilan bruto setahun {bruto_s}, bekerja {int(bulan_kerja or 12)} "
+        f"bulan, status PTKP {status_ptkp}, iuran pensiun setahun {pensiun_s}{zakat_part}, "
+        f"dan total PPh 21 sudah dipotong Jan–Nov sebesar {jannov_s}."
+    )
+
+
+def _handoff_ter_to_chat(
+    gaji_bruto: float,
+    thr: float,
+    status_ptkp: str,
+) -> tuple[Any, str]:
+    return gr.Tabs(selected="tab_chat"), _build_ter_handoff_prompt(gaji_bruto, thr, status_ptkp)
+
+
+def _handoff_dtp_to_chat(
+    gaji_tetap: float,
+    thr: float,
+    status_ptkp: str,
+    kode_klu: str,
+) -> tuple[Any, str]:
+    return gr.Tabs(selected="tab_chat"), _build_dtp_handoff_prompt(
+        gaji_tetap, thr, status_ptkp, kode_klu
+    )
+
+
+def _handoff_dec_to_chat(
+    bruto_tahunan: float,
+    status_ptkp: str,
+    dipotong_jan_nov: float,
+    iuran_pensiun: float,
+    zakat_tahunan: float,
+    bulan_kerja: int,
+) -> tuple[Any, str]:
+    return gr.Tabs(selected="tab_chat"), _build_dec_handoff_prompt(
+        bruto_tahunan,
+        status_ptkp,
+        dipotong_jan_nov,
+        iuran_pensiun,
+        zakat_tahunan,
+        bulan_kerja,
+    )
+
+
+def create_gradio_blocks(
+    *,
+    graph_getter: Callable[[], Any],
+    rate_limiter: SlidingWindowRateLimiter,
+    enable_queue: bool = True,
+) -> gr.Blocks:
+    """Bangun aplikasi Gradio 6.32 modern dengan Sidebar, Chat AI, Kalkulator Live, & MCP."""
+    settings = get_settings()
+
+    # Pra-hitung tampilan awal Tab 2 agar langsung hidup & informatif saat dibuka (< 5 ms)
+    init_ter_readout, init_ter_slip, init_ter_json = _run_quick_ter_panel(
+        10_000_000, 0, "TK/0"
+    )
+    init_dtp_readout, init_dtp_slip, init_dtp_json = _run_quick_dtp_panel(
+        8_500_000, 0, "TK/0", "13111"
+    )
+    init_dec_readout, init_dec_slip, init_dec_json = _run_quick_december_panel(
+        240_000_000, "K/1", 17_600_000, 3_600_000, 0, 12
+    )
+
+    async def _chat_stream_handler(
+        user_message: str,
+        history: list[Any],
+        thread_id: str,
+        byok_overrides: dict[str, str] | None,
+        sessions: list[dict[str, Any]] | None,
+        history_query: str,
+        request: gr.Request | None = None,
+    ) -> AsyncIterator[tuple[str, list[Any], str, str, Any, Any, Any, Any]]:
+        try:
+            clean_input = TaxUserInput(message=user_message).message
+        except ValidationError as exc:
+            raise gr.Error(
+                "Pesan tidak boleh kosong dan maksimal 2.000 karakter."
+            ) from exc
+
+        active_overrides = byok_overrides if byok_overrides else None
+        quota = (
+            settings.byok_rate_limit_per_ip_per_hour
+            if active_overrides
+            else settings.rate_limit_per_ip_per_hour
+        )
+        client_ip = extract_client_ip(request, trust_proxy=settings.trust_proxy_headers)
+        rl_status = rate_limiter.check_and_consume(client_ip, limit=quota)
+        if not rl_status.allowed:
+            wait_min = max(1, round(rl_status.retry_after_seconds / 60))
+            raise gr.Error(
+                f"Kuota demo publik ({rl_status.limit} permintaan/jam untuk IP Anda) telah "
+                f"tercapai. Silakan coba lagi dalam ~{wait_min} menit, atau buka menu Sidebar "
+                "kiri untuk menggunakan API Key sendiri (BYOK)."
+            )
+
+        active_tid = thread_id or str(uuid.uuid4())
+        session_md = (
+            f"**Sesi Aktif:** `{active_tid[:8]}...` · "
+            f"Sisa kuota: **{rl_status.remaining}/{rl_status.limit}**"
+        )
+        base_history = list(history or [])
+        user_bubble = gr.ChatMessage(role="user", content=clean_input)
+
+        t0 = time.perf_counter()
+        step_lines: list[str] = []
+        visited_nodes: list[str] = []
+        intent_name: str | None = None
+        sql_queries: list[str] = []
+        fx_info: Any = None
+        calc_res: dict[str, Any] | None = None
+        audit_obj: Any = None
+        final_answer = ""
+
+        pending_step = gr.ChatMessage(
+            role="assistant",
+            content="Menginisialisasi alur kerja agentic LangGraph...",
+            metadata={"title": "🧭 Menganalisis pertanyaan pajak Anda...", "status": "pending"},
+        )
+        yield (
+            "",
+            [*base_history, user_bubble, pending_step],
+            active_tid,
+            session_md,
+            gr.update(),
+            gr.update(),
+            gr.update(),
+            gr.update(),
+        )
+
+        graph = graph_getter()
+        async for chunk in stream_agent_turn(
+            graph,
+            clean_input,
+            thread_id=active_tid,
+            api_key_overrides=active_overrides,
+        ):
+            ctype = chunk.get("type")
+            data = chunk.get("data")
+            if ctype == "custom" and isinstance(data, dict):
+                node_lbl = str(data.get("node", "graph"))
+                status_txt = str(data.get("status", "Memproses..."))
+                icon, _ = NODE_DISPLAY_META.get(node_lbl, ("⚙️", node_lbl))
+                line = f"- {format_node_label(node_lbl)} — {status_txt}"
+                if not step_lines or step_lines[-1] != line:
+                    step_lines.append(line)
+                live_step = gr.ChatMessage(
+                    role="assistant",
+                    content="\n".join(step_lines),
+                    metadata={"title": f"{icon} {status_txt}", "status": "pending"},
+                )
+                yield (
+                    "",
+                    [*base_history, user_bubble, live_step],
+                    active_tid,
+                    session_md,
+                    gr.update(),
+                    gr.update(),
+                    gr.update(),
+                    gr.update(),
+                )
+
+            elif ctype == "updates" and isinstance(data, dict):
+                for node_name, upd in data.items():
+                    visited_nodes.append(node_name)
+                    if not isinstance(upd, dict):
+                        continue
+                    if upd.get("router_decision") is not None:
+                        intent_name = getattr(upd["router_decision"], "intent", intent_name)
+                    if upd.get("executed_sql_queries"):
+                        for q in upd["executed_sql_queries"]:
+                            if q != "__RESET__" and q not in sql_queries:
+                                sql_queries.append(q)
+                    if upd.get("fx_rate_info") is not None:
+                        fx_info = upd["fx_rate_info"]
+                    if upd.get("calculation_result") is not None:
+                        calc_res = upd["calculation_result"]
+                    if upd.get("reflection_audit") is not None:
+                        audit_obj = upd["reflection_audit"]
+                    if upd.get("final_answer"):
+                        final_answer = str(upd["final_answer"])
+
+        elapsed = round(time.perf_counter() - t0, 2)
+        summary_md = _build_reasoning_summary(
+            step_lines,
+            intent=intent_name,
+            sql_queries=sql_queries,
+            fx_info=fx_info,
+            calc_res=calc_res,
+            audit=audit_obj,
+        )
+        done_step = gr.ChatMessage(
+            role="assistant",
+            content=summary_md,
+            metadata={
+                "title": (
+                    f"✅ Selesai diverifikasi ({len(visited_nodes)} tahap · {elapsed:.2f} dtk)"
+                ),
+                "status": "done",
+                "duration": elapsed,
+            },
+        )
+        answer_bubble = gr.ChatMessage(
+            role="assistant",
+            content=final_answer or "Maaf, tidak ada respons yang dihasilkan.",
+        )
+        final_history = [*base_history, user_bubble, done_step, answer_bubble]
+        updated_sessions = upsert_session(
+            sessions,
+            thread_id=active_tid,
+            messages=final_history,
+            first_user_message=clean_input,
+        )
+        radio_upd, empty_upd, actions_upd = _build_history_panel_updates(
+            updated_sessions,
+            active_tid,
+            history_query,
+        )
+        yield (
+            "",
+            final_history,
+            active_tid,
+            session_md,
+            updated_sessions,
+            radio_upd,
+            empty_upd,
+            actions_upd,
+        )
+
+    with gr.Blocks(title="PajakAI Copilot — Simulasi & Verifikasi PPh 21") as demo:
+        # Nilai awal statis wajib dipertahankan agar Gradio tidak mengekspor init State ke MCP
+        thread_state = gr.State("")
+        byok_state = gr.State({})
+        sessions_state = gr.BrowserState([], storage_key="pajakai_chat_history_v1")
+
+        # === Sidebar Kiri (Riwayat Chat Per-Browser + BYOK + Integrasi MCP) ===
+        with gr.Sidebar(open=True, width=320, position="left"):
+            gr.HTML(
+                "<div class='pajakai-sidebar-title'>💬 Riwayat &amp; Pengaturan</div>"
+                "<div class='pajakai-sidebar-sub'>"
+                "Riwayat tersimpan privat di browser Anda dan terhubung ke memori sesi."
+                "</div>"
+            )
+            reset_sidebar_btn = gr.Button("✨ Percakapan Baru", size="sm", variant="primary")
+
+            gr.HTML("<div class='pajakai-history-heading'>🕒 Riwayat Percakapan</div>")
+            history_search = gr.Textbox(
+                placeholder="🔍 Cari judul atau isi chat...",
+                show_label=False,
+                container=False,
+            )
+            history_empty_md = gr.HTML(
+                "<div class='pajakai-history-empty'>"
+                "Belum ada riwayat tersimpan. Mulai percakapan untuk menyimpan otomatis "
+                "secara privat di browser ini."
+                "</div>"
+            )
+            history_radio = gr.Radio(
+                choices=[],
+                value=None,
+                show_label=False,
+                container=False,
+                visible=False,
+                elem_classes=["pajakai-history-list"],
+            )
+            with gr.Row(visible=False) as history_actions_row:
+                delete_session_btn = gr.Button("🗑️ Hapus Sesi", size="sm", variant="secondary")
+                clear_all_btn = gr.Button("🧹 Bersihkan", size="sm", variant="secondary")
+
+            session_lbl = gr.Markdown("**Sesi Aktif:** Siap memulai percakapan baru")
+
+            with gr.Accordion("🔑 Gunakan API Key Sendiri (BYOK)", open=False):
+                gr.Markdown(
+                    "Opsional: gunakan kunci pribadi untuk kuota lebih longgar (**60 req/jam**). "
+                    "Kunci **hanya tersimpan di memori tab sesi ini** dan tidak pernah ditulis "
+                    "ke disk, database, maupun log."
+                )
+                google_key_box = gr.Textbox(
+                    label="Google AI Studio API Key",
+                    type="password",
+                    placeholder="AIza...",
+                )
+                groq_key_box = gr.Textbox(
+                    label="Groq API Key (Cadangan)",
+                    type="password",
+                    placeholder="gsk_...",
+                )
+                with gr.Row():
+                    save_key_btn = gr.Button("Terapkan", size="sm", variant="primary")
+                    clear_key_btn = gr.Button("Hapus", size="sm")
+                byok_status_md = gr.Markdown(
+                    "ℹ️ Mode standar aktif (kuota demo server: maks 15 permintaan/jam)."
+                )
+
+            with gr.Accordion("🔌 Integrasi MCP Server & API", open=False):
+                gr.Markdown(
+                    "Hubungkan **4 Tool Pajak Indonesia** (`hitung_pph21_ter`, "
+                    "`hitung_rekonsiliasi_desember`, `cek_kelayakan_dtp_2026`, "
+                    "`cari_pasal_pph21`) ke **Cursor** atau **Claude Desktop**:"
+                )
+                gr.Markdown(f"```json\n{MCP_SNIPPET_JSON}\n```", buttons=["copy"])
+                with gr.Row():
+                    gr.Button("📄 Swagger /docs", link="/docs", link_target="_blank", size="sm")
+                    gr.Button("💚 /healthz", link="/healthz", link_target="_blank", size="sm")
+
+            gr.Markdown(
+                "---\n"
+                "**Cakupan Regulasi Resmi:**\n"
+                "- PP 58/2023 (125 Lapisan TER A/B/C)\n"
+                "- PMK 168/2023 (Rekonsiliasi Pasal 17)\n"
+                "- PMK 105/2025 (133 KLU DTP 2026)\n"
+                "- Frankfurter API (Kurs Referensi ECB)"
+            )
+
+        # === Header Ramping + Tombol Chat Baru + Strip Privasi ===
+        with gr.Row(elem_classes=["pajakai-hero-row"]):
+            with gr.Column(scale=9, min_width=280):
+                gr.HTML(HERO_HEADER_HTML)
+            with gr.Column(scale=2, min_width=135):
+                new_chat_top_btn = gr.Button("✨ Chat Baru", size="sm", variant="secondary")
+
+        gr.HTML(DISCLAIMER_STRIP_HTML)
+
+        # === Navigasi Utama 2 Tab Fokus (100% Lebar Terpusat) ===
+        with gr.Tabs(selected="tab_chat", elem_classes=["pajakai-main-tabs"]) as main_tabs:
+            # --- TAB 1: KONSULTASI & SIMULASI AI ---
+            with gr.Tab("💬 Konsultasi & Simulasi AI", id="tab_chat"):
+                chatbot = gr.Chatbot(
+                    show_label=False,
+                    layout="panel",
+                    height="56vh",
+                    min_height=450,
+                    max_height=760,
+                    autoscroll=True,
+                    group_consecutive_messages=True,
+                    buttons=["copy", "copy_all"],
+                    placeholder=CHAT_WELCOME_PLACEHOLDER_HTML,
+                    examples=CHAT_STARTER_EXAMPLES,
+                    elem_classes=["pajakai-chatbot"],
+                )
+                user_box = gr.Textbox(
+                    show_label=False,
+                    container=False,
+                    lines=1,
+                    max_lines=5,
+                    autofocus=True,
+                    submit_btn=True,
+                    stop_btn=True,
+                    elem_classes=["pajakai-composer"],
+                    placeholder=(
+                        "Tanyakan simulasi PPh 21 (gaji, THR, valas USD/SGD, KLU DTP 2026, "
+                        "atau dasar pasal regulasi)..."
+                    ),
+                )
+                gr.HTML(
+                    "<div class='pajakai-composer-hint'>"
+                    "Tekan <strong>Enter</strong> untuk mengirim · "
+                    "Buka ikon <strong>Sidebar kiri</strong> untuk BYOK &amp; MCP · "
+                    "Hindari memasukkan NIK/NPWP asli"
+                    "</div>"
+                )
+
+            # --- TAB 2: KALKULATOR CEPAT ($0 LLM) ---
+            with gr.Tab("🧮 Kalkulator Cepat ($0 LLM)", id="tab_calc"):
+                gr.Markdown(
+                    "Kalkulasi **instan (< 10 ms, $0 token LLM)** berbasis Python `Decimal` "
+                    "dan tabel resmi `data/pajak.db`. Hasil berubah otomatis saat input diubah."
+                )
+                with gr.Tabs():
+                    # Sub-Tab 2.1: TER Bulanan
+                    with gr.Tab("1. TER Bulanan (PP 58/2023)"):
+                        with gr.Row(equal_height=False):
+                            with gr.Column(scale=5, elem_classes=["pajakai-calc-card"]):
+                                gr.HTML(
+                                    "<div class='pajakai-section-label'>Preset Cepat Gaji</div>"
+                                )
+                                with gr.Row(elem_classes=["pajakai-preset-row"]):
+                                    ter_preset_btns: list[tuple[gr.Button, int]] = []
+                                    for lbl, amt in TER_SALARY_PRESETS:
+                                        btn = gr.Button(
+                                            lbl,
+                                            size="sm",
+                                            variant="secondary",
+                                            elem_classes=["pajakai-preset-btn"],
+                                        )
+                                        ter_preset_btns.append((btn, amt))
+
+                                ter_gaji = gr.Number(
+                                    label="Gaji Bruto Teratur Bulanan (Rp)",
+                                    info="Nominal Rupiah tanpa titik (mis. 10000000)",
+                                    value=10_000_000,
+                                    minimum=0,
+                                    step=500_000,
+                                    precision=0,
+                                )
+                                ter_thr = gr.Number(
+                                    label="THR / Bonus Bulan Berjalan (Rp)",
+                                    info="Opsional — diisi 0 bila tidak ada bonus bulan ini",
+                                    value=0,
+                                    minimum=0,
+                                    step=500_000,
+                                    precision=0,
+                                )
+                                ter_ptkp = gr.Dropdown(
+                                    choices=PTKP_DROPDOWN_CHOICES,
+                                    value="TK/0",
+                                    label="Status PTKP & Kategori TER",
+                                    info="Menentukan Kategori TER (A, B, atau C) pada PP 58/2023",
+                                )
+                                ter_readout = gr.HTML(value=init_ter_readout)
+                                ter_btn = gr.Button("Hitung Ulang TER", variant="primary")
+
+                            with gr.Column(scale=6):
+                                ter_slip = gr.HTML(value=init_ter_slip)
+                                ter_ask_ai_btn = gr.Button(
+                                    "💬 Tanyakan Rincian & Dasar Hukum ke AI →",
+                                    variant="secondary",
+                                    size="sm",
+                                )
+                                with gr.Accordion(
+                                    "🔍 Detail JSON Deterministik (Developer)", open=False
+                                ):
+                                    ter_json = gr.JSON(value=init_ter_json)
+
+                    # Sub-Tab 2.2: Cek Kelayakan DTP 2026
+                    with gr.Tab("2. Insentif DTP 2026 (PMK 105/2025)"):
+                        with gr.Row(equal_height=False):
+                            with gr.Column(scale=5, elem_classes=["pajakai-calc-card"]):
+                                gr.HTML(
+                                    "<div class='pajakai-section-label'>"
+                                    "Preset Uji Batas Rp 10 Juta</div>"
+                                )
+                                with gr.Row(elem_classes=["pajakai-preset-row"]):
+                                    dtp_preset_btns: list[tuple[gr.Button, int]] = []
+                                    for lbl, amt in DTP_SALARY_PRESETS:
+                                        btn = gr.Button(
+                                            lbl,
+                                            size="sm",
+                                            variant="secondary",
+                                            elem_classes=["pajakai-preset-btn"],
+                                        )
+                                        dtp_preset_btns.append((btn, amt))
+
+                                dtp_gaji = gr.Number(
+                                    label="Gaji & Tunjangan Tetap Bulanan (Rp)",
+                                    info="Syarat DTP 2026: penghasilan bruto tetap ≤ Rp 10.000.000",
+                                    value=8_500_000,
+                                    minimum=0,
+                                    step=500_000,
+                                    precision=0,
+                                )
+                                dtp_thr = gr.Number(
+                                    label="THR / Bonus Tidak Teratur (Rp)",
+                                    value=0,
+                                    minimum=0,
+                                    step=500_000,
+                                    precision=0,
+                                )
+                                dtp_ptkp = gr.Dropdown(
+                                    choices=PTKP_DROPDOWN_CHOICES,
+                                    value="TK/0",
+                                    label="Status PTKP & Kategori TER",
+                                )
+                                dtp_klu = gr.Textbox(
+                                    label="Kode KLU 5 Digit Pemberi Kerja",
+                                    info="Ketik manual atau klik baris di Direktori KLU di bawah",
+                                    value="13111",
+                                    placeholder="Mis. 13111 (Tekstil), 55110 (Hotel)",
+                                )
+                                dtp_readout = gr.HTML(value=init_dtp_readout)
+                                dtp_btn = gr.Button(
+                                    "Verifikasi Kelayakan DTP 2026",
+                                    variant="primary",
+                                )
+
+                            with gr.Column(scale=6):
+                                dtp_slip = gr.HTML(value=init_dtp_slip)
+                                dtp_ask_ai_btn = gr.Button(
+                                    "💬 Tanyakan Dasar Hukum PMK 105/2025 ke AI →",
+                                    variant="secondary",
+                                    size="sm",
+                                )
+                                with gr.Accordion(
+                                    "🔍 Detail JSON Deterministik (Developer)", open=False
+                                ):
+                                    dtp_json = gr.JSON(value=init_dtp_json)
+
+                        with gr.Accordion(
+                            "🏭 Direktori 133 Kode KLU Resmi PMK 105/2025 (Klik Baris untuk Pilih)",
+                            open=True,
+                        ):
+                            klu_search = gr.Textbox(
+                                label="Cari Sektor / Jenis Usaha / Kode KLU",
+                                placeholder="Ketik hotel, tekstil, alas kaki, furnitur, 55110...",
+                            )
+                            klu_table = gr.Dataframe(
+                                headers=["Kode KLU", "Sektor", "Deskripsi KLU"],
+                                value=_search_klu_table(""),
+                                interactive=False,
+                                wrap=True,
+                            )
+
+                    # Sub-Tab 2.3: Rekonsiliasi Desember
+                    with gr.Tab("3. Rekonsiliasi Desember (Pasal 17)"):
+                        with gr.Row(equal_height=False):
+                            with gr.Column(scale=5, elem_classes=["pajakai-calc-card"]):
+                                dec_bruto = gr.Number(
+                                    label="Total Penghasilan Bruto Setahun (Rp)",
+                                    info="Akumulasi gaji, tunjangan, & THR selama setahun",
+                                    value=240_000_000,
+                                    minimum=0,
+                                    step=5_000_000,
+                                    precision=0,
+                                )
+                                dec_ptkp = gr.Dropdown(
+                                    choices=PTKP_DROPDOWN_CHOICES,
+                                    value="K/1",
+                                    label="Status PTKP",
+                                )
+                                dec_jannov = gr.Number(
+                                    label="Total PPh 21 Dipotong Jan–Nov (Rp)",
+                                    info="Akumulasi potongan TER pada slip gaji Jan s.d. Nov",
+                                    value=17_600_000,
+                                    minimum=0,
+                                    step=500_000,
+                                    precision=0,
+                                )
+                                with gr.Row():
+                                    dec_pensiun = gr.Number(
+                                        label="Iuran Pensiun/THT Setahun (Rp)",
+                                        value=3_600_000,
+                                        minimum=0,
+                                        step=200_000,
+                                        precision=0,
+                                    )
+                                    dec_zakat = gr.Number(
+                                        label="Zakat Wajib Setahun (Rp)",
+                                        value=0,
+                                        minimum=0,
+                                        step=200_000,
+                                        precision=0,
+                                    )
+                                dec_bulan = gr.Slider(
+                                    minimum=1,
+                                    maximum=12,
+                                    step=1,
+                                    value=12,
+                                    label="Jumlah Bulan Bekerja pada Tahun Pajak",
+                                    info="Mempengaruhi plafon Biaya Jabatan (maks Rp 500 rb/bulan)",
+                                )
+                                dec_readout = gr.HTML(value=init_dec_readout)
+                                dec_btn = gr.Button(
+                                    "Hitung Rekonsiliasi Desember",
+                                    variant="primary",
+                                )
+
+                            with gr.Column(scale=6):
+                                dec_slip = gr.HTML(value=init_dec_slip)
+                                dec_ask_ai_btn = gr.Button(
+                                    "💬 Tanyakan Penjelasan Rekonsiliasi ke AI →",
+                                    variant="secondary",
+                                    size="sm",
+                                )
+                                with gr.Accordion(
+                                    "🔍 Detail JSON & Lapisan Pasal 17 (Developer)", open=False
+                                ):
+                                    dec_json = gr.JSON(value=init_dec_json)
+
+        # === Event Bindings (100% Callback Internal UI Bertanda api_visibility="private") ===
+        chat_inputs = [
+            user_box,
+            chatbot,
+            thread_state,
+            byok_state,
+            sessions_state,
+            history_search,
+        ]
+        chat_outputs = [
+            user_box,
+            chatbot,
+            thread_state,
+            session_lbl,
+            sessions_state,
+            history_radio,
+            history_empty_md,
+            history_actions_row,
+        ]
+
+        # Pulihkan riwayat chat tersimpan dari browser saat halaman dibuka/di-refresh
+        demo.load(
+            fn=_build_history_panel_updates,
+            inputs=[sessions_state, thread_state, history_search],
+            outputs=[history_radio, history_empty_md, history_actions_row],
+            api_visibility="private",
+        )
+        history_search.change(
+            fn=_build_history_panel_updates,
+            inputs=[sessions_state, thread_state, history_search],
+            outputs=[history_radio, history_empty_md, history_actions_row],
+            trigger_mode="always_last",
+            api_visibility="private",
+        )
+        history_radio.input(
+            fn=_select_history_session,
+            inputs=[history_radio, sessions_state],
+            outputs=[main_tabs, chatbot, thread_state, session_lbl],
+            api_visibility="private",
+        )
+        delete_session_btn.click(
+            fn=_delete_active_session,
+            inputs=[thread_state, history_radio, sessions_state, history_search],
+            outputs=[
+                sessions_state,
+                chatbot,
+                thread_state,
+                session_lbl,
+                history_radio,
+                history_empty_md,
+                history_actions_row,
+            ],
+            api_visibility="private",
+        )
+        clear_all_btn.click(
+            fn=_clear_all_history_sessions,
+            inputs=None,
+            outputs=[
+                sessions_state,
+                chatbot,
+                thread_state,
+                session_lbl,
+                history_radio,
+                history_empty_md,
+                history_actions_row,
+            ],
+            api_visibility="private",
+        )
+
+        submit_evt = user_box.submit(
+            fn=_chat_stream_handler,
+            inputs=chat_inputs,
+            outputs=chat_outputs,
+            api_visibility="private",
+        )
+        example_evt = chatbot.example_select(
+            fn=_extract_starter_prompt,
+            inputs=None,
+            outputs=user_box,
+            api_visibility="private",
+        ).then(
+            fn=_chat_stream_handler,
+            inputs=chat_inputs,
+            outputs=chat_outputs,
+            api_visibility="private",
+        )
+
+        # Handoff 1 Klik dari Tab 2 Kalkulator -> Tab 1 AI Chat
+        handoff_ter_evt = ter_ask_ai_btn.click(
+            fn=_handoff_ter_to_chat,
+            inputs=[ter_gaji, ter_thr, ter_ptkp],
+            outputs=[main_tabs, user_box],
+            api_visibility="private",
+        ).then(
+            fn=_chat_stream_handler,
+            inputs=chat_inputs,
+            outputs=chat_outputs,
+            api_visibility="private",
+        )
+        handoff_dtp_evt = dtp_ask_ai_btn.click(
+            fn=_handoff_dtp_to_chat,
+            inputs=[dtp_gaji, dtp_thr, dtp_ptkp, dtp_klu],
+            outputs=[main_tabs, user_box],
+            api_visibility="private",
+        ).then(
+            fn=_chat_stream_handler,
+            inputs=chat_inputs,
+            outputs=chat_outputs,
+            api_visibility="private",
+        )
+        handoff_dec_evt = dec_ask_ai_btn.click(
+            fn=_handoff_dec_to_chat,
+            inputs=[dec_bruto, dec_ptkp, dec_jannov, dec_pensiun, dec_zakat, dec_bulan],
+            outputs=[main_tabs, user_box],
+            api_visibility="private",
+        ).then(
+            fn=_chat_stream_handler,
+            inputs=chat_inputs,
+            outputs=chat_outputs,
+            api_visibility="private",
+        )
+
+        # Tombol Stop bawaan composer membatalkan seluruh aliran streaming yang sedang berjalan
+        user_box.stop(
+            fn=None,
+            cancels=[
+                submit_evt,
+                example_evt,
+                handoff_ter_evt,
+                handoff_dtp_evt,
+                handoff_dec_evt,
+            ],
+            api_visibility="private",
+        )
+
+        # Mulai Percakapan Baru (Header + Sidebar, tetap menjaga riwayat lama aman) & BYOK
+        new_chat_top_btn.click(
+            fn=_start_new_chat_with_history,
+            inputs=None,
+            outputs=[main_tabs, chatbot, thread_state, session_lbl, history_radio],
+            api_visibility="private",
+        )
+        reset_sidebar_btn.click(
+            fn=_start_new_chat_with_history,
+            inputs=None,
+            outputs=[main_tabs, chatbot, thread_state, session_lbl, history_radio],
+            api_visibility="private",
+        )
+        save_key_btn.click(
+            fn=_save_byok_session,
+            inputs=[google_key_box, groq_key_box],
+            outputs=[byok_state, google_key_box, groq_key_box, byok_status_md],
+            api_visibility="private",
+        )
+        clear_key_btn.click(
+            fn=_clear_byok_session,
+            inputs=None,
+            outputs=[byok_state, google_key_box, groq_key_box, byok_status_md],
+            api_visibility="private",
+        )
+
+        # Reaktivitas Kalkulator TER Bulanan + Preset Chips
+        for btn, amt in ter_preset_btns:
+            btn.click(
+                fn=partial(_set_preset_amount, amt),
+                inputs=None,
+                outputs=ter_gaji,
+                api_visibility="private",
+            )
+        ter_inputs = [ter_gaji, ter_thr, ter_ptkp]
+        ter_outputs = [ter_readout, ter_slip, ter_json]
+        ter_btn.click(
+            fn=_run_quick_ter_panel,
+            inputs=ter_inputs,
+            outputs=ter_outputs,
+            api_visibility="private",
+        )
+        for comp in ter_inputs:
+            comp.change(
+                fn=_run_quick_ter_panel,
+                inputs=ter_inputs,
+                outputs=ter_outputs,
+                trigger_mode="always_last",
+                api_visibility="private",
+            )
+
+        # Reaktivitas Kalkulator DTP 2026 + Preset Chips + Direktori KLU Click-to-Pick
+        for btn, amt in dtp_preset_btns:
+            btn.click(
+                fn=partial(_set_preset_amount, amt),
+                inputs=None,
+                outputs=dtp_gaji,
+                api_visibility="private",
+            )
+        dtp_inputs = [dtp_gaji, dtp_thr, dtp_ptkp, dtp_klu]
+        dtp_outputs = [dtp_readout, dtp_slip, dtp_json]
+        dtp_btn.click(
+            fn=_run_quick_dtp_panel,
+            inputs=dtp_inputs,
+            outputs=dtp_outputs,
+            api_visibility="private",
+        )
+        for comp in dtp_inputs:
+            comp.change(
+                fn=_run_quick_dtp_panel,
+                inputs=dtp_inputs,
+                outputs=dtp_outputs,
+                trigger_mode="always_last",
+                api_visibility="private",
+            )
+        klu_search.change(
+            fn=_search_klu_table,
+            inputs=klu_search,
+            outputs=klu_table,
+            trigger_mode="always_last",
+            api_visibility="private",
+        )
+        klu_table.select(
+            fn=_pick_klu_from_table,
+            inputs=None,
+            outputs=dtp_klu,
+            api_visibility="private",
+        )
+
+        # Reaktivitas Kalkulator Rekonsiliasi Desember
+        dec_inputs = [dec_bruto, dec_ptkp, dec_jannov, dec_pensiun, dec_zakat, dec_bulan]
+        dec_outputs = [dec_readout, dec_slip, dec_json]
+        dec_btn.click(
+            fn=_run_quick_december_panel,
+            inputs=dec_inputs,
+            outputs=dec_outputs,
+            api_visibility="private",
+        )
+        for comp in dec_inputs:
+            comp.change(
+                fn=_run_quick_december_panel,
+                inputs=dec_inputs,
+                outputs=dec_outputs,
+                trigger_mode="always_last",
+                api_visibility="private",
+            )
+
+        # Ekspos TEPAT 4 fungsi pajak Indonesia sebagai Public MCP Server Tools
+        for mcp_fn in (
+            hitung_pph21_ter,
+            hitung_rekonsiliasi_desember,
+            cek_kelayakan_dtp_2026,
+            cari_pasal_pph21,
+        ):
+            gr.api(mcp_fn, api_name=mcp_fn.__name__, api_visibility="public")
+
+    if enable_queue:
+        demo.queue(
+            max_size=settings.gradio_queue_max_size,
+            default_concurrency_limit=settings.gradio_concurrency_limit,
+        )
+    return demo
+
+
+__all__ = ["CUSTOM_CSS", "EXAMPLE_PROMPTS", "create_gradio_blocks", "json"]

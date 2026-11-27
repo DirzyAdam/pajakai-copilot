@@ -46,6 +46,9 @@ dev = [
 testpaths = ["tests"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
+markers = [
+    "langsmith: pengujian evaluasi live ke LangSmith (membutuhkan API key & jaringan)",
+]
 
 [tool.ruff]
 target-version = "py312"

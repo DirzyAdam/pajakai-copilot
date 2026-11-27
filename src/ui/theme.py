@@ -1,0 +1,990 @@
+"""Sistem desain visual PajakAI Copilot: tema Gradio 6.32, CSS adaptif, & kartu Slip Pajak."""
+
+from __future__ import annotations
+
+import html
+from typing import Any
+
+import gradio as gr
+
+PTKP_DROPDOWN_CHOICES: list[tuple[str, str]] = [
+    ("TK/0 — Lajang, 0 Tanggungan (TER A · PTKP Rp 54 jt)", "TK/0"),
+    ("TK/1 — Lajang, 1 Tanggungan (TER A · PTKP Rp 58,5 jt)", "TK/1"),
+    ("TK/2 — Lajang, 2 Tanggungan (TER B · PTKP Rp 63 jt)", "TK/2"),
+    ("TK/3 — Lajang, 3 Tanggungan (TER B · PTKP Rp 67,5 jt)", "TK/3"),
+    ("K/0 — Kawin, 0 Tanggungan (TER A · PTKP Rp 58,5 jt)", "K/0"),
+    ("K/1 — Kawin, 1 Tanggungan (TER B · PTKP Rp 63 jt)", "K/1"),
+    ("K/2 — Kawin, 2 Tanggungan (TER B · PTKP Rp 67,5 jt)", "K/2"),
+    ("K/3 — Kawin, 3 Tanggungan (TER C · PTKP Rp 72 jt)", "K/3"),
+]
+
+NODE_DISPLAY_META: dict[str, tuple[str, str]] = {
+    "router_node": ("🧭", "Klasifikasi Niat & Parameter"),
+    "out_of_scope_node": ("🚧", "Filter Cakupan & Keamanan"),
+    "clarify_node": ("💬", "Klarifikasi Parameter Kurang"),
+    "legal_rag_node": ("📚", "Pencarian Pasal Regulasi"),
+    "semantic_rag_node": ("📚", "Pencarian Pasal Regulasi"),
+    "sql_lookup_node": ("🗄️", "Verifikasi Tarif Resmi SQLite"),
+    "fx_api_node": ("💱", "Konversi Kurs Valas Live (ECB)"),
+    "code_delegation_node": ("🧮", "Kalkulasi Presisi Python"),
+    "synthesizer_node": ("✍️", "Penyusunan Penjelasan & Sitasi"),
+    "reflector_node": ("🛡️", "Audit Angka & Sitasi Pasal"),
+    "finalize_node": ("✅", "Finalisasi Jawaban"),
+}
+
+MCP_SNIPPET_JSON = """{
+  "mcpServers": {
+    "pajakai-copilot": {
+      "url": "http://127.0.0.1:8000/gradio_api/mcp/"
+    }
+  }
+}"""
+
+HERO_HEADER_HTML = """
+<div class="pajakai-hero">
+  <div class="pajakai-brand">
+    <div class="pajakai-logo" aria-hidden="true">
+      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+           stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 2L4 5v6c0 5.25 3.4 10.15 8 11.5 4.6-1.35 8-6.25 8-11.5V5l-8-3z"/>
+        <path d="M9 12l2 2 4-4"/>
+      </svg>
+    </div>
+    <div class="pajakai-brand-text">
+      <div class="pajakai-title-row">
+        <span class="pajakai-title">PajakAI Copilot</span>
+        <span class="pajakai-pill-live">PPh 21 Agentic</span>
+      </div>
+      <div class="pajakai-subtitle">
+        Simulasi &amp; Verifikasi PPh 21 Pegawai Tetap · Kalkulasi Python Deterministik (0% Error)
+      </div>
+    </div>
+  </div>
+  <div class="pajakai-reg-pills">
+    <span class="pajakai-reg-pill">PP 58/2023</span>
+    <span class="pajakai-reg-pill">PMK 168/2023</span>
+    <span class="pajakai-reg-pill">PMK 105/2025</span>
+  </div>
+</div>
+"""
+
+DISCLAIMER_STRIP_HTML = """
+<div class="pajakai-privacy-strip">
+  <span class="pajakai-privacy-icon">⚠️</span>
+  <span>
+    <strong>Simulasi Edukatif:</strong> Berdasarkan regulasi publik PP 58/2023, PMK 168/2023, &amp;
+    PMK 105/2025 — bukan nasihat pajak resmi yang mengikat.
+    <strong>Dilarang memasukkan NIK, NPWP, nama lengkap, atau data pribadi asli.</strong>
+  </span>
+</div>
+"""
+
+CHAT_WELCOME_PLACEHOLDER_HTML = """
+<div class="pajakai-welcome">
+  <div class="pajakai-welcome-icon" aria-hidden="true">
+    <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+         stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+      <rect x="4" y="2" width="16" height="20" rx="3"/>
+      <line x1="8" y1="6" x2="16" y2="6"/>
+      <line x1="8" y1="11" x2="10" y2="11"/>
+      <line x1="14" y1="11" x2="16" y2="11"/>
+      <line x1="8" y1="15" x2="10" y2="15"/>
+      <line x1="14" y1="15" x2="16" y2="15"/>
+    </svg>
+  </div>
+  <h2 class="pajakai-welcome-title">Tanya atau Simulasikan PPh 21 Anda</h2>
+  <p class="pajakai-welcome-sub">
+    Ditenagai LangGraph + Hybrid RAG (SQLite &amp; FAISS) + Kalkulator Python presisi
+    <code>Decimal</code> dengan sitasi pasal teraudit.
+  </p>
+  <div class="pajakai-cap-row">
+    <span class="pajakai-cap">📊 TER Bulanan &amp; THR</span>
+    <span class="pajakai-cap">💱 Gaji Valas (USD/SGD/EUR)</span>
+    <span class="pajakai-cap">🏭 Cek Insentif DTP 2026</span>
+    <span class="pajakai-cap">📖 Verifikasi Pasal Resmi</span>
+  </div>
+  <div class="pajakai-welcome-cue">Pilih skenario cepat di bawah atau ketik pertanyaan Anda ↓</div>
+</div>
+"""
+
+CUSTOM_CSS = """
+/* === Container & Layout Utama === */
+.gradio-container {
+    max-width: 1180px !important;
+    margin: 0 auto !important;
+    padding: 12px 20px 28px !important;
+}
+
+/* === Hero Bar Ramping === */
+.pajakai-hero-row {
+    align-items: center !important;
+    gap: 12px !important;
+    margin-bottom: 6px !important;
+}
+.pajakai-hero {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 4px 2px;
+}
+.pajakai-brand {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+}
+.pajakai-logo {
+    width: 42px;
+    height: 42px;
+    border-radius: 12px;
+    background: linear-gradient(135deg, #059669 0%, #0d9488 100%);
+    color: #ffffff;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    box-shadow: 0 4px 12px rgba(5, 150, 105, 0.28);
+}
+.pajakai-title-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+.pajakai-title {
+    font-size: 1.28rem;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    color: var(--body-text-color);
+    line-height: 1.2;
+}
+.pajakai-pill-live {
+    font-size: 0.70rem;
+    font-weight: 600;
+    letter-spacing: 0.03em;
+    text-transform: uppercase;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: rgba(16, 185, 129, 0.14);
+    color: #059669;
+    border: 1px solid rgba(16, 185, 129, 0.30);
+}
+.dark .pajakai-pill-live {
+    color: #34d399;
+}
+.pajakai-subtitle {
+    font-size: 0.84rem;
+    color: var(--body-text-color-subdued);
+    margin-top: 2px;
+}
+.pajakai-reg-pills {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+.pajakai-reg-pill {
+    font-family: var(--font-mono);
+    font-size: 0.72rem;
+    font-weight: 600;
+    padding: 4px 9px;
+    border-radius: 8px;
+    background: var(--background-fill-secondary);
+    border: 1px solid var(--border-color-primary);
+    color: var(--body-text-color-subdued);
+}
+
+/* === Strip Privasi & Disclaimer Halus === */
+.pajakai-privacy-strip {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 8px 13px;
+    margin-bottom: 10px;
+    border-radius: 10px;
+    font-size: 0.80rem;
+    line-height: 1.45;
+    background: rgba(245, 158, 11, 0.08);
+    border: 1px solid rgba(217, 119, 6, 0.25);
+    color: var(--body-text-color);
+}
+.pajakai-privacy-icon {
+    flex-shrink: 0;
+    line-height: 1.35;
+}
+
+/* === Navigasi Tab Utama === */
+.pajakai-main-tabs > .tab-nav {
+    border-bottom: 1px solid var(--border-color-primary) !important;
+    gap: 6px !important;
+    padding-bottom: 4px !important;
+    margin-bottom: 12px !important;
+}
+.pajakai-main-tabs > .tab-nav > button {
+    font-weight: 600 !important;
+    font-size: 0.92rem !important;
+    border-radius: 10px !important;
+    padding: 8px 16px !important;
+    border: 1px solid transparent !important;
+    transition: all 0.16s ease !important;
+}
+.pajakai-main-tabs > .tab-nav > button.selected {
+    background: rgba(16, 185, 129, 0.12) !important;
+    border-color: rgba(16, 185, 129, 0.35) !important;
+    color: #059669 !important;
+}
+.dark .pajakai-main-tabs > .tab-nav > button.selected {
+    color: #34d399 !important;
+}
+
+/* === Kanvas Chat & Empty State === */
+.pajakai-chatbot {
+    border-radius: 16px !important;
+    border: 1px solid var(--border-color-primary) !important;
+    box-shadow: 0 2px 12px rgba(15, 23, 42, 0.04) !important;
+}
+.pajakai-welcome {
+    text-align: center;
+    max-width: 640px;
+    margin: 10px auto 6px;
+    padding: 12px 16px;
+}
+.pajakai-welcome-icon {
+    width: 52px;
+    height: 52px;
+    margin: 0 auto 12px;
+    border-radius: 14px;
+    background: rgba(16, 185, 129, 0.12);
+    border: 1px solid rgba(16, 185, 129, 0.25);
+    color: #059669;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+.dark .pajakai-welcome-icon {
+    color: #34d399;
+}
+.pajakai-welcome-title {
+    margin: 0 0 6px !important;
+    font-size: 1.25rem !important;
+    font-weight: 700 !important;
+    letter-spacing: -0.02em;
+    color: var(--body-text-color);
+}
+.pajakai-welcome-sub {
+    margin: 0 0 12px !important;
+    font-size: 0.88rem;
+    color: var(--body-text-color-subdued);
+    line-height: 1.5;
+}
+.pajakai-cap-row {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 6px;
+    margin-bottom: 10px;
+}
+.pajakai-cap {
+    font-size: 0.76rem;
+    font-weight: 500;
+    padding: 4px 10px;
+    border-radius: 999px;
+    background: var(--background-fill-secondary);
+    border: 1px solid var(--border-color-primary);
+    color: var(--body-text-color);
+}
+.pajakai-welcome-cue {
+    font-size: 0.78rem;
+    color: var(--body-text-color-subdued);
+    margin-top: 4px;
+}
+.pajakai-chatbot .examples {
+    max-width: 780px !important;
+    margin: 4px auto 12px !important;
+}
+.pajakai-chatbot .example {
+    border-radius: 12px !important;
+    border: 1px solid var(--border-color-primary) !important;
+    background: var(--background-fill-primary) !important;
+    padding: 10px 14px !important;
+    text-align: left !important;
+    line-height: 1.45 !important;
+    transition: border-color 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease !important;
+}
+.pajakai-chatbot .example:hover {
+    border-color: #10b981 !important;
+    transform: translateY(-1px);
+    box-shadow: 0 4px 12px rgba(16, 185, 129, 0.12) !important;
+}
+
+/* === Unified Pill Composer === */
+.pajakai-composer textarea {
+    border-radius: 14px !important;
+    padding: 12px 14px !important;
+    font-size: 0.94rem !important;
+}
+.pajakai-composer-hint {
+    font-size: 0.76rem;
+    color: var(--body-text-color-subdued);
+    text-align: center;
+    margin-top: 4px;
+}
+
+/* === Kalkulator Cepat: Input Panel, Presets & Readout === */
+.pajakai-calc-card {
+    background: var(--background-fill-primary);
+    border: 1px solid var(--border-color-primary);
+    border-radius: 16px;
+    padding: 16px !important;
+}
+.pajakai-section-label {
+    font-size: 0.75rem;
+    font-weight: 700;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--body-text-color-subdued);
+    margin-bottom: 4px;
+}
+.pajakai-preset-row {
+    gap: 6px !important;
+    flex-wrap: wrap !important;
+    margin: 2px 0 6px !important;
+}
+.pajakai-preset-btn {
+    min-width: 0 !important;
+    flex: 1 1 auto !important;
+    font-family: var(--font-mono) !important;
+    font-size: 0.78rem !important;
+    padding: 5px 8px !important;
+    border-radius: 999px !important;
+}
+.pajakai-readout {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 9px 12px;
+    border-radius: 10px;
+    background: var(--background-fill-secondary);
+    border: 1px dashed var(--border-color-primary);
+    font-size: 0.80rem;
+    color: var(--body-text-color-subdued);
+}
+.pajakai-readout strong {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    color: var(--body-text-color);
+}
+
+/* === Kartu Slip Pajak Fintech (Output Kanan) === */
+.pajakai-slip {
+    background: var(--background-fill-primary);
+    border: 1px solid var(--border-color-primary);
+    border-radius: 16px;
+    padding: 20px;
+    box-shadow: 0 4px 16px rgba(15, 23, 42, 0.05);
+}
+.pajakai-slip-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding-bottom: 14px;
+    margin-bottom: 16px;
+    border-bottom: 1px solid var(--border-color-primary);
+}
+.pajakai-slip-title {
+    font-size: 0.96rem;
+    font-weight: 700;
+    color: var(--body-text-color);
+}
+.pajakai-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 0.74rem;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    padding: 4px 10px;
+    border-radius: 999px;
+}
+.pajakai-badge-emerald {
+    background: rgba(16, 185, 129, 0.14);
+    color: #047857;
+    border: 1px solid rgba(16, 185, 129, 0.34);
+}
+.dark .pajakai-badge-emerald {
+    color: #34d399;
+}
+.pajakai-badge-amber {
+    background: rgba(245, 158, 11, 0.14);
+    color: #b45309;
+    border: 1px solid rgba(245, 158, 11, 0.34);
+}
+.dark .pajakai-badge-amber {
+    color: #fbbf24;
+}
+.pajakai-badge-rose {
+    background: rgba(244, 63, 94, 0.13);
+    color: #be123c;
+    border: 1px solid rgba(244, 63, 94, 0.32);
+}
+.dark .pajakai-badge-rose {
+    color: #fb7185;
+}
+.pajakai-badge-sky {
+    background: rgba(14, 165, 233, 0.14);
+    color: #0369a1;
+    border: 1px solid rgba(14, 165, 233, 0.32);
+}
+.dark .pajakai-badge-sky {
+    color: #38bdf8;
+}
+
+.pajakai-kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+    margin-bottom: 16px;
+}
+.pajakai-kpi-grid.cols-3 {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.pajakai-kpi {
+    background: var(--background-fill-secondary);
+    border: 1px solid var(--border-color-primary);
+    border-radius: 12px;
+    padding: 12px 14px;
+}
+.pajakai-kpi.highlight-emerald {
+    background: rgba(16, 185, 129, 0.08);
+    border-color: rgba(16, 185, 129, 0.32);
+}
+.pajakai-kpi.highlight-amber {
+    background: rgba(245, 158, 11, 0.08);
+    border-color: rgba(245, 158, 11, 0.30);
+}
+.pajakai-kpi.highlight-sky {
+    background: rgba(14, 165, 233, 0.09);
+    border-color: rgba(14, 165, 233, 0.32);
+}
+.pajakai-kpi-lbl {
+    font-size: 0.70rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--body-text-color-subdued);
+    margin-bottom: 4px;
+}
+.pajakai-kpi-val {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    font-size: 1.24rem;
+    font-weight: 700;
+    color: var(--body-text-color);
+    line-height: 1.2;
+}
+.pajakai-kpi-sub {
+    font-size: 0.74rem;
+    color: var(--body-text-color-subdued);
+    margin-top: 3px;
+}
+
+/* === Batang Proporsi Visual === */
+.pajakai-bar-wrap {
+    margin-bottom: 16px;
+}
+.pajakai-bar-track {
+    display: flex;
+    height: 10px;
+    width: 100%;
+    border-radius: 999px;
+    overflow: hidden;
+    background: var(--background-fill-secondary);
+    border: 1px solid var(--border-color-primary);
+}
+.pajakai-seg-thp { background: #10b981; }
+.pajakai-seg-tax { background: #f59e0b; }
+.pajakai-seg-dtp { background: #0ea5e9; }
+.pajakai-bar-legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    margin-top: 7px;
+    font-size: 0.75rem;
+    color: var(--body-text-color-subdued);
+}
+.pajakai-dot {
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    margin-right: 5px;
+    vertical-align: middle;
+}
+
+/* === Tabel Rincian & Lapisan Pasal 17 === */
+.pajakai-kv-table,
+.pajakai-tier-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.83rem;
+}
+.pajakai-kv-table td {
+    padding: 7px 2px;
+    border-bottom: 1px solid var(--border-color-primary);
+    color: var(--body-text-color);
+}
+.pajakai-kv-table tr:last-child td {
+    border-bottom: none;
+}
+.pajakai-kv-table td:first-child {
+    color: var(--body-text-color-subdued);
+}
+.pajakai-kv-table td:last-child {
+    text-align: right;
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    font-weight: 600;
+}
+.pajakai-tier-wrap {
+    margin-top: 14px;
+    padding-top: 12px;
+    border-top: 1px solid var(--border-color-primary);
+    overflow-x: auto;
+}
+.pajakai-tier-title {
+    font-size: 0.76rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--body-text-color-subdued);
+    margin-bottom: 8px;
+}
+.pajakai-tier-table th {
+    text-align: left;
+    font-size: 0.72rem;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    color: var(--body-text-color-subdued);
+    padding: 6px 8px;
+    background: var(--background-fill-secondary);
+    border-bottom: 1px solid var(--border-color-primary);
+}
+.pajakai-tier-table td {
+    padding: 6px 8px;
+    border-bottom: 1px solid var(--border-color-primary);
+    color: var(--body-text-color);
+}
+.pajakai-tier-table th:nth-child(n+3),
+.pajakai-tier-table td:nth-child(n+3) {
+    text-align: right;
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+}
+.pajakai-slip-note {
+    margin-top: 12px;
+    padding: 9px 12px;
+    border-radius: 10px;
+    font-size: 0.79rem;
+    line-height: 1.45;
+    background: var(--background-fill-secondary);
+    color: var(--body-text-color);
+}
+.pajakai-slip-foot {
+    margin-top: 12px;
+    padding-top: 10px;
+    border-top: 1px solid var(--border-color-primary);
+    font-size: 0.74rem;
+    color: var(--body-text-color-subdued);
+}
+.pajakai-error-card {
+    padding: 16px 18px;
+    border-radius: 14px;
+    background: rgba(244, 63, 94, 0.08);
+    border: 1px solid rgba(244, 63, 94, 0.30);
+    color: var(--body-text-color);
+    font-size: 0.88rem;
+    line-height: 1.5;
+}
+
+/* === Sidebar Drawer & Daftar Riwayat Chat === */
+.pajakai-sidebar-title {
+    font-size: 0.96rem;
+    font-weight: 700;
+    margin-bottom: 2px;
+    color: var(--body-text-color);
+}
+.pajakai-sidebar-sub {
+    font-size: 0.78rem;
+    color: var(--body-text-color-subdued);
+    margin-bottom: 10px;
+}
+.pajakai-history-heading {
+    font-size: 0.74rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--body-text-color-subdued);
+    margin: 10px 0 4px;
+}
+.pajakai-history-empty {
+    font-size: 0.79rem;
+    color: var(--body-text-color-subdued);
+    padding: 10px 12px;
+    border-radius: 10px;
+    border: 1px dashed var(--border-color-primary);
+    background: var(--background-fill-secondary);
+    line-height: 1.45;
+}
+.pajakai-history-list .wrap {
+    display: flex !important;
+    flex-direction: column !important;
+    gap: 6px !important;
+    max-height: 300px;
+    overflow-y: auto;
+    padding-right: 2px;
+}
+.pajakai-history-list label {
+    width: 100% !important;
+    margin: 0 !important;
+    padding: 8px 10px !important;
+    border-radius: 10px !important;
+    border: 1px solid var(--border-color-primary) !important;
+    background: var(--background-fill-primary) !important;
+    font-size: 0.80rem !important;
+    line-height: 1.38 !important;
+    cursor: pointer !important;
+    transition: border-color 0.14s ease, background-color 0.14s ease !important;
+}
+.pajakai-history-list label:hover {
+    border-color: #10b981 !important;
+    background: rgba(16, 185, 129, 0.06) !important;
+}
+.pajakai-history-list label.selected {
+    border-color: #10b981 !important;
+    background: rgba(16, 185, 129, 0.13) !important;
+    font-weight: 600 !important;
+}
+.pajakai-history-list input[type="radio"] {
+    display: none !important;
+}
+
+@media (max-width: 768px) {
+    .gradio-container {
+        padding: 8px 12px 20px !important;
+    }
+    .pajakai-kpi-grid,
+    .pajakai-kpi-grid.cols-3 {
+        grid-template-columns: 1fr;
+    }
+    .pajakai-kpi-val {
+        font-size: 1.12rem;
+    }
+}
+"""
+
+
+def build_pajakai_theme() -> gr.themes.Base:
+    """Bangun tema Gradio 6.32 khusus PajakAI Copilot (Emerald Fintech + Slate, Light/Dark)."""
+    return gr.themes.Soft(
+        primary_hue=gr.themes.colors.emerald,
+        secondary_hue=gr.themes.colors.teal,
+        neutral_hue=gr.themes.colors.slate,
+        spacing_size=gr.themes.sizes.spacing_md,
+        radius_size=gr.themes.sizes.radius_lg,
+        text_size=gr.themes.sizes.text_md,
+        font=(
+            gr.themes.GoogleFont("Plus Jakarta Sans"),
+            "ui-sans-serif",
+            "system-ui",
+            "sans-serif",
+        ),
+        font_mono=(
+            gr.themes.GoogleFont("JetBrains Mono"),
+            "ui-monospace",
+            "Consolas",
+            "monospace",
+        ),
+    ).set(
+        body_background_fill="#f8fafc",
+        body_background_fill_dark="#0b1120",
+        background_fill_primary="#ffffff",
+        background_fill_primary_dark="#111827",
+        background_fill_secondary="#f1f5f9",
+        background_fill_secondary_dark="#1e293b",
+        block_background_fill="#ffffff",
+        block_background_fill_dark="#111827",
+        block_border_color="#e2e8f0",
+        block_border_color_dark="#1f2937",
+        block_radius="14px",
+        block_shadow="0 1px 3px rgba(15, 23, 42, 0.05)",
+        block_shadow_dark="0 1px 4px rgba(0, 0, 0, 0.35)",
+        input_radius="12px",
+        input_border_color="#cbd5e1",
+        input_border_color_dark="#334155",
+        input_border_color_focus="#10b981",
+        input_border_color_focus_dark="#34d399",
+        button_large_radius="12px",
+        button_small_radius="10px",
+        button_primary_background_fill="#059669",
+        button_primary_background_fill_hover="#047857",
+        button_primary_background_fill_dark="#10b981",
+        button_primary_background_fill_hover_dark="#059669",
+        button_primary_text_color="#ffffff",
+        button_primary_text_color_dark="#022c22",
+    )
+
+
+def format_idr(val: int | float) -> str:
+    """Format nominal Rupiah dengan pemisah ribuan titik khas Indonesia."""
+    sign = "-" if val < 0 else ""
+    return f"{sign}Rp {abs(int(round(val))):,}".replace(",", ".")
+
+
+def format_node_label(node_name: str) -> str:
+    """Ubah nama node internal LangGraph menjadi label bahasa Indonesia ramah pengguna."""
+    icon, label = NODE_DISPLAY_META.get(node_name, ("⚙️", node_name))
+    return f"{icon} **{label}** (`{node_name}`)"
+
+
+def render_validation_error_html(message: str) -> str:
+    """Render kartu peringatan input belum valid yang aman terhadap XSS."""
+    safe_msg = html.escape(str(message or "Input tidak valid."))
+    return (
+        "<div class='pajakai-error-card'>"
+        "<strong>⚠️ Input Belum Valid</strong><br/>"
+        f"{safe_msg}"
+        "</div>"
+    )
+
+
+def render_ter_slip_html(res: dict[str, Any]) -> str:
+    """Render Kartu Slip Pajak TER Bulanan (PP 58/2023) dengan KPI & batang proporsi."""
+    bruto = int(res["total_bruto_bulanan"])
+    gaji = int(res["gaji_bruto_bulanan"])
+    thr = int(res["tunjangan_atau_thr"])
+    pph = int(res["pph21_bulanan"])
+    thp = int(res["take_home_pay_estimasi"])
+    tarif = float(res["tarif_ter_persen"])
+    ptkp = html.escape(str(res["status_ptkp"]))
+    kat = html.escape(str(res["kategori_ter"]))
+    dasar = html.escape(str(res["dasar_hukum"]))
+
+    tax_pct = min(100.0, (pph / bruto * 100.0)) if bruto > 0 else 0.0
+    thp_pct = max(0.0, 100.0 - tax_pct) if bruto > 0 else 100.0
+    badge_cls = "pajakai-badge-emerald" if pph == 0 else "pajakai-badge-amber"
+
+    return (
+        "<div class='pajakai-slip'>"
+        "<div class='pajakai-slip-head'>"
+        "<span class='pajakai-slip-title'>Slip Simulasi PPh 21 Bulanan (TER)</span>"
+        f"<span class='pajakai-badge {badge_cls}'>TER Kategori {kat} · {tarif:.2f}%</span>"
+        "</div>"
+        "<div class='pajakai-kpi-grid'>"
+        "<div class='pajakai-kpi highlight-amber'>"
+        "<div class='pajakai-kpi-lbl'>Potongan PPh 21 Bulan Ini</div>"
+        f"<div class='pajakai-kpi-val'>{format_idr(pph)}</div>"
+        f"<div class='pajakai-kpi-sub'>Tarif Efektif {tarif:.2f}% × Bruto</div>"
+        "</div>"
+        "<div class='pajakai-kpi highlight-emerald'>"
+        "<div class='pajakai-kpi-lbl'>Estimasi Take-Home Pay</div>"
+        f"<div class='pajakai-kpi-val'>{format_idr(thp)}</div>"
+        f"<div class='pajakai-kpi-sub'>{thp_pct:.2f}% dari penghasilan bruto</div>"
+        "</div>"
+        "</div>"
+        "<div class='pajakai-bar-wrap'>"
+        "<div class='pajakai-bar-track'>"
+        f"<div class='pajakai-seg-thp' style='width:{thp_pct:.2f}%'></div>"
+        f"<div class='pajakai-seg-tax' style='width:{tax_pct:.2f}%'></div>"
+        "</div>"
+        "<div class='pajakai-bar-legend'>"
+        f"<span><i class='pajakai-dot pajakai-seg-thp'></i>Take-Home Pay ({thp_pct:.2f}%)</span>"
+        f"<span><i class='pajakai-dot pajakai-seg-tax'></i>PPh 21 Dipotong ({tax_pct:.2f}%)</span>"
+        "</div>"
+        "</div>"
+        "<table class='pajakai-kv-table'>"
+        f"<tr><td>Gaji Bruto Teratur</td><td>{format_idr(gaji)}</td></tr>"
+        f"<tr><td>THR / Bonus Bulan Berjalan</td><td>{format_idr(thr)}</td></tr>"
+        f"<tr><td>Total Penghasilan Bruto</td><td>{format_idr(bruto)}</td></tr>"
+        f"<tr><td>Status PTKP / Kategori TER</td><td>{ptkp} · Kategori {kat}</td></tr>"
+        "</table>"
+        f"<div class='pajakai-slip-foot'>Dasar Hukum: {dasar}</div>"
+        "</div>"
+    )
+
+
+def render_dtp_slip_html(res: dict[str, Any]) -> str:
+    """Render Kartu Verifikasi Insentif PPh 21 DTP 2026 (PMK 105/2025) 3 segmen."""
+    eligible = bool(res["is_eligible_dtp"])
+    bruto_tetap = int(res["bruto_tetap_teratur"])
+    thr = int(res["penghasilan_tidak_teratur"])
+    total_bruto = bruto_tetap + thr
+    dtp_amt = int(res["pph21_ditanggung_pemerintah"])
+    dipotong = int(res["pph21_dipotong_pegawai"])
+    thp_bersih = int(res["take_home_pay_bersih"])
+    klu = html.escape(str(res["kode_klu"]))
+    sektor = html.escape(
+        str(res.get("nama_sektor") or "Tidak terdaftar di Lampiran A PMK 105/2025")
+    )
+    deskripsi = html.escape(str(res.get("deskripsi_klu") or "-"))
+    alasan = html.escape(str(res["alasan"]))
+    dasar = html.escape(str(res["dasar_hukum"]))
+
+    badge_cls = "pajakai-badge-emerald" if eligible else "pajakai-badge-rose"
+    badge_txt = "✅ LAYAK DTP 2026" if eligible else "❌ TIDAK LAYAK DTP 2026"
+
+    if total_bruto > 0:
+        dtp_pct = min(100.0, dtp_amt / total_bruto * 100.0)
+        tax_pct = min(100.0 - dtp_pct, dipotong / total_bruto * 100.0)
+        base_thp_pct = max(0.0, 100.0 - dtp_pct - tax_pct)
+    else:
+        dtp_pct, tax_pct, base_thp_pct = 0.0, 0.0, 100.0
+
+    return (
+        "<div class='pajakai-slip'>"
+        "<div class='pajakai-slip-head'>"
+        "<span class='pajakai-slip-title'>Hasil Verifikasi Insentif DTP 2026</span>"
+        f"<span class='pajakai-badge {badge_cls}'>{badge_txt}</span>"
+        "</div>"
+        "<div class='pajakai-kpi-grid cols-3'>"
+        "<div class='pajakai-kpi highlight-sky'>"
+        "<div class='pajakai-kpi-lbl'>DTP Pemerintah (Tunai)</div>"
+        f"<div class='pajakai-kpi-val'>{format_idr(dtp_amt)}</div>"
+        "<div class='pajakai-kpi-sub'>Dibayarkan tunai ke pegawai</div>"
+        "</div>"
+        "<div class='pajakai-kpi highlight-amber'>"
+        "<div class='pajakai-kpi-lbl'>Dipotong Pegawai</div>"
+        f"<div class='pajakai-kpi-val'>{format_idr(dipotong)}</div>"
+        "<div class='pajakai-kpi-sub'>Beban potongan PPh 21</div>"
+        "</div>"
+        "<div class='pajakai-kpi highlight-emerald'>"
+        "<div class='pajakai-kpi-lbl'>Take-Home Pay Bersih</div>"
+        f"<div class='pajakai-kpi-val'>{format_idr(thp_bersih)}</div>"
+        "<div class='pajakai-kpi-sub'>Diterima penuh bulan ini</div>"
+        "</div>"
+        "</div>"
+        "<div class='pajakai-bar-wrap'>"
+        "<div class='pajakai-bar-track'>"
+        f"<div class='pajakai-seg-thp' style='width:{base_thp_pct:.2f}%'></div>"
+        f"<div class='pajakai-seg-dtp' style='width:{dtp_pct:.2f}%'></div>"
+        f"<div class='pajakai-seg-tax' style='width:{tax_pct:.2f}%'></div>"
+        "</div>"
+        "<div class='pajakai-bar-legend'>"
+        f"<span><i class='pajakai-dot pajakai-seg-thp'></i>THP Dasar ({base_thp_pct:.2f}%)</span>"
+        f"<span><i class='pajakai-dot pajakai-seg-dtp'></i>"
+        f"Tambahan Tunai DTP ({dtp_pct:.2f}%)</span>"
+        f"<span><i class='pajakai-dot pajakai-seg-tax'></i>Dipotong ({tax_pct:.2f}%)</span>"
+        "</div>"
+        "</div>"
+        f"<div class='pajakai-slip-note'><strong>Alasan Verifikasi:</strong> {alasan}</div>"
+        "<table class='pajakai-kv-table' style='margin-top:10px;'>"
+        f"<tr><td>Kode KLU Pemberi Kerja</td><td>{klu}</td></tr>"
+        f"<tr><td>Sektor Industri</td><td>{sektor}</td></tr>"
+        f"<tr><td>Deskripsi KLU</td><td>{deskripsi}</td></tr>"
+        f"<tr><td>Batas Bruto Tetap PMK 105/2025</td><td>≤ Rp 10.000.000/bln</td></tr>"
+        "</table>"
+        f"<div class='pajakai-slip-foot'>Dasar Hukum: {dasar}</div>"
+        "</div>"
+    )
+
+
+def render_december_slip_html(res: dict[str, Any]) -> str:
+    """Render Kartu Slip Rekonsiliasi Desember + Tabel Lapisan Progresif Pasal 17 UU HPP."""
+    status_raw = str(res["status_rekonsiliasi"])
+    status_label = html.escape(status_raw.upper().replace("_", " "))
+    pph_dec = int(res["pph21_desember"])
+    pph_year = int(res["pph21_terutang_tahunan"])
+    jan_nov = int(res["total_pph21_dipotong_jan_nov"])
+    bruto = int(res["bruto_tahunan"])
+    biaya_jab = int(res["biaya_jabatan"])
+    iuran_pensiun = int(res.get("iuran_pensiun_tahunan", 0))
+    zakat = int(res.get("zakat_tahunan", 0))
+    neto = int(res["penghasilan_neto_tahunan"])
+    pkp = int(res["pkp_tahunan"])
+    ptkp_val = int(res["nilai_ptkp_tahunan"])
+    bulan = int(res["jumlah_bulan_bekerja"])
+    dasar = html.escape(str(res["dasar_hukum"]))
+
+    if status_raw == "lebih_bayar":
+        badge_cls = "pajakai-badge-sky"
+        kpi_cls = "highlight-sky"
+        sub_txt = "Dikembalikan pemberi kerja ke pegawai"
+    elif status_raw == "nihil":
+        badge_cls = "pajakai-badge-emerald"
+        kpi_cls = "highlight-emerald"
+        sub_txt = "Tidak ada tambahan potongan Desember"
+    else:
+        badge_cls = "pajakai-badge-amber"
+        kpi_cls = "highlight-amber"
+        sub_txt = "Sisa potongan pada slip gaji Desember"
+
+    tier_rows_html = ""
+    for layer in res.get("breakdown_lapisan") or []:
+        lapisan = int(layer["lapisan"])
+        tarif = float(layer["tarif_persen"])
+        pkp_kena = int(layer["pkp_terkena"])
+        pph_lap = int(layer["pph21_lapisan"])
+        tier_rows_html += (
+            f"<tr>"
+            f"<td>Lapisan {lapisan}</td>"
+            f"<td>{tarif:.0f}%</td>"
+            f"<td>{format_idr(pkp_kena)}</td>"
+            f"<td><strong>{format_idr(pph_lap)}</strong></td>"
+            f"</tr>"
+        )
+
+    tier_block = ""
+    if tier_rows_html:
+        tier_block = (
+            "<div class='pajakai-tier-wrap'>"
+            "<div class='pajakai-tier-title'>Rincian Tarif Progresif Pasal 17 UU HPP</div>"
+            "<table class='pajakai-tier-table'>"
+            "<thead><tr><th>Lapisan</th><th>Tarif</th><th>PKP Terkena</th>"
+            "<th>PPh 21</th></tr></thead>"
+            f"<tbody>{tier_rows_html}</tbody>"
+            "</table>"
+            "</div>"
+        )
+
+    extra_deductions = ""
+    if iuran_pensiun > 0:
+        extra_deductions += (
+            f"<tr><td>Iuran Pensiun / THT Setahun</td><td>-{format_idr(iuran_pensiun)}</td></tr>"
+        )
+    if zakat > 0:
+        extra_deductions += f"<tr><td>Zakat Wajib Setahun</td><td>-{format_idr(zakat)}</td></tr>"
+
+    return (
+        "<div class='pajakai-slip'>"
+        "<div class='pajakai-slip-head'>"
+        "<span class='pajakai-slip-title'>Slip Rekonsiliasi Masa Pajak Desember</span>"
+        f"<span class='pajakai-badge {badge_cls}'>{status_label}</span>"
+        "</div>"
+        "<div class='pajakai-kpi-grid'>"
+        f"<div class='pajakai-kpi {kpi_cls}'>"
+        "<div class='pajakai-kpi-lbl'>PPh 21 Bulan Desember</div>"
+        f"<div class='pajakai-kpi-val'>{format_idr(pph_dec)}</div>"
+        f"<div class='pajakai-kpi-sub'>{sub_txt}</div>"
+        "</div>"
+        "<div class='pajakai-kpi'>"
+        "<div class='pajakai-kpi-lbl'>Total PPh 21 Setahun (Pasal 17)</div>"
+        f"<div class='pajakai-kpi-val'>{format_idr(pph_year)}</div>"
+        f"<div class='pajakai-kpi-sub'>Sudah dipotong Jan–Nov: {format_idr(jan_nov)}</div>"
+        "</div>"
+        "</div>"
+        "<table class='pajakai-kv-table'>"
+        f"<tr><td>Penghasilan Bruto Setahun</td><td>{format_idr(bruto)}</td></tr>"
+        f"<tr><td>Biaya Jabatan ({bulan} bln, 5% maks 500rb/bln)</td>"
+        f"<td>-{format_idr(biaya_jab)}</td></tr>"
+        f"{extra_deductions}"
+        f"<tr><td>Penghasilan Neto Setahun</td><td>{format_idr(neto)}</td></tr>"
+        f"<tr><td>PTKP Tahunan</td><td>-{format_idr(ptkp_val)}</td></tr>"
+        f"<tr><td>PKP Setahun (dibulatkan ribuan penuh)</td><td>{format_idr(pkp)}</td></tr>"
+        "</table>"
+        f"{tier_block}"
+        f"<div class='pajakai-slip-foot'>Dasar Hukum: {dasar}</div>"
+        "</div>"
+    )
