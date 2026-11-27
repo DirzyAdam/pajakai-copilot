@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import re
 import time
@@ -329,6 +330,11 @@ def build_faiss_index(
     index_dir = PROJECT_ROOT / settings.faiss_index_path
     index_dir.mkdir(parents=True, exist_ok=True)
     vectorstore.save_local(str(index_dir))
+    manifest["sha256"] = {
+        fname: hashlib.sha256((index_dir / fname).read_bytes()).hexdigest()
+        for fname in ("index.faiss", "index.pkl")
+        if (index_dir / fname).is_file()
+    }
     (index_dir / "manifest.json").write_text(
         json.dumps(manifest, indent=2, ensure_ascii=False),
         encoding="utf-8",

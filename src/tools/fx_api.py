@@ -21,6 +21,7 @@ FRANKFURTER_LATEST_URL = "https://api.frankfurter.dev/v1/latest"
 DEFAULT_TIMEOUT_SECONDS = 5.0
 DEFAULT_CACHE_TTL_SECONDS = 6 * 60 * 60  # 6 jam
 DEFAULT_MAX_ATTEMPTS = 3  # 1 percobaan awal + maksimal 2 kali ulang
+MAX_FX_CACHE_ENTRIES = 64
 
 
 @dataclass(frozen=True)
@@ -214,6 +215,13 @@ async def convert_to_idr(
                 "agar simulasi PPh 21 dapat langsung dilanjutkan."
             ),
         )
+
+    expired_keys = [k for k, v in _FX_CACHE.items() if v.expires_at <= now]
+    for k in expired_keys:
+        _FX_CACHE.pop(k, None)
+    while len(_FX_CACHE) >= MAX_FX_CACHE_ENTRIES:
+        oldest_key = next(iter(_FX_CACHE))
+        _FX_CACHE.pop(oldest_key, None)
 
     _FX_CACHE[code] = _CachedFXRate(
         rate=rate,

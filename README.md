@@ -24,7 +24,7 @@ Asisten AI *agentic* untuk simulasi dan verifikasi **PPh 21 Pegawai Tetap Indone
 - **🕒 Riwayat Chat Privat Per-Browser (`gr.BrowserState`):** Tersimpan otomatis di *localStorage* masing-masing browser (maks 30 sesi) dengan redaksi otomatis NIK/NPWP/API key sehingga percakapan antar pengunjung demo publik tidak pernah saling terlihat, dan terhubung langsung ke `thread_id` LangGraph.
 - **🧮 Kalkulator Cepat (\$0 LLM, `< 10 ms`):** Simulasi TER Bulanan (PP 58/2023), Cek Kelayakan Insentif DTP 2026 (133 kode KLU *click-to-pick* PMK 105/2025), dan Rekonsiliasi Desember Pasal 17 UU HPP dengan Slip Pajak visual, batang proporsi Take-Home Pay vs PPh 21, serta tombol **1 klik *handoff* ke AI Chat**.
 - **🔌 Remote MCP Server (`/gradio_api/mcp/`):** Mengekspos tepat 4 *tool* perpajakan Indonesia bertipe ketat (`hitung_pph21_ter`, `hitung_rekonsiliasi_desember`, `cek_kelayakan_dtp_2026`, `cari_pasal_pph21`) untuk **Cursor** & **Claude Desktop**.
-- **🛡️ Hardening Keamanan Demo Publik 4 Lapis:** *Sliding-window IP rate limiter* (15 req/IP/jam demo; 60 req/IP/jam BYOK), *queue cap* (`max_size=15`, `concurrency=5`), BYOK *zero-leak* (hanya di memori sesi tab `gr.State`), 3 lapis proteksi SQL *read-only* `sqlglot`, dan redaksi PII Indonesia otomatis pada *trace* LangSmith.
+- **🛡️ Hardening Keamanan & Anti-Denial-of-Wallet:** *Sliding-window IP rate limiter* tahan *XFF spoofing* (15 req/IP/jam demo; 60 req/IP/jam BYOK), kuota global server (`120/jam` & `400/hari`), isolasi keras BYOK (nol *fallback* ke kunci server & *zero-leak* sesi `gr.State`), middleware ASGI (OWASP security headers, batas payload 64 KB/512 KB, *burst limiter* HTTP/MCP), 3 lapis SQL *read-only* `sqlglot`, verifikasi SHA-256 artefak FAISS, *right-to-erasure* `adelete_thread()`, serta redaksi PII Indonesia otomatis pada *trace* LangSmith.
 
 ---
 
@@ -75,7 +75,7 @@ flowchart LR
 | **`v2-full-langgraph-reflection`** | **100,00%** | **96,14%** | **97,49%** | **100,00%** | **100,00%** | **100,00%** | **100,00%** | **30,91s** | **\$0,00093** |
 
 - **Simulasi Multi-Turn (`openevals.simulators` + `AsyncSqliteSaver`):** **`5/5 PASS (100%)`** (`mt-01` s.d. `mt-05`).
-- **CI/CD Quality Gate (`.github/workflows/eval_ci.yml`):** Job 1 (`ruff` + **124 unit, security, API, deployment, & system-integrity tests**, \$0 LLM) & Job 2 (LangSmith 13 kasus kritis) aktif otomatis pada *Pull Request* ke `main` dan `workflow_dispatch`.
+- **CI/CD Quality Gate (`.github/workflows/eval_ci.yml`):** Job 1 (`ruff` + **131 unit, red-team security, API, deployment, & system-integrity tests**, \$0 LLM) & Job 2 (LangSmith 13 kasus kritis) aktif otomatis pada *Pull Request* ke `main` dan `workflow_dispatch`.
 
 ---
 
@@ -127,7 +127,7 @@ Saat server berjalan, hubungkan 4 *tool* perpajakan Indonesia (`hitung_pph21_ter
 
 ### 6. Verifikasi, Pengujian & Evaluasi
 ```powershell
-# Linter ketat & seluruh 124 unit, SQL security, rate-limiter, API, MCP, deployment, & integrity test ($0 LLM)
+# Linter ketat & seluruh 131 unit, red-team security, API, MCP, deployment, & integrity test ($0 LLM)
 uv run ruff check src scripts evals tests
 uv run pytest -m "not langsmith" -v
 
@@ -146,7 +146,7 @@ uv run python evals/run_experiment.py --experiment all --subset full --multiturn
 
 ```text
 pajakai-copilot/
-├── .github/workflows/eval_ci.yml   # CI/CD 2-Job: Lint + 124 Tests ($0) & LangSmith Eval Gate
+├── .github/workflows/eval_ci.yml   # CI/CD 2-Job: Lint + 131 Tests ($0) & LangSmith Eval Gate
 ├── data/
 │   ├── raw_pdfs/                   # 3 PDF resmi: PP 58/2023, PMK 168/2023, PMK 105/2025
 │   ├── seed_csv/                   # 4 CSV terkurasi (PTKP, 125 TER, Pasal 17, 133 KLU DTP)
@@ -167,7 +167,7 @@ pajakai-copilot/
 ├── docs/DEPLOYMENT_CLOUD_RUN.md    # Runbook deployment Google Cloud Run ($0 Free Tier)
 ├── Dockerfile                      # Multi-stage non-root container (uv -> python:3.12-slim + libgomp1)
 ├── docker-compose.yml              # Simulasi produksi lokal (APP_ENV=production + Neon Postgres)
-├── DECISIONS.md                    # Architecture Decision Records (ADR-001 s.d. ADR-007)
+├── DECISIONS.md                    # Architecture Decision Records (ADR-001 s.d. ADR-008)
 └── pyproject.toml                  # Dependensi terkunci uv & aturan Ruff/Pytest
 ```
 

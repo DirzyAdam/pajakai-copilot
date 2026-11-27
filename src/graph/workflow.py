@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+import re
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -31,7 +33,9 @@ from src.graph.observability import safe_tracing_context
 from src.graph.state import PajakAgentState
 from src.schemas import TaxUserInput
 
+logger = logging.getLogger(__name__)
 MAX_REFLECTION_ITERATIONS = 2
+_SAFE_THREAD_ID_RE = re.compile(r"^[A-Za-z0-9_-]{6,64}$")
 
 _CHECKPOINT_ALLOWED_MODULES: list[tuple[str, str]] = [
     ("src.schemas", "RouterDecision"),
@@ -243,3 +247,23 @@ async def stream_agent_turn(
             version="v2",
         ):
             yield chunk
+
+
+async def delete_thread_checkpoint(graph: Any, thread_id: str) -> bool:
+    """Hapus seluruh data checkpoint LangGraph untuk thread_id tertentu (right-to-erasure)."""
+    tid = (thread_id or "").strip()
+    if not tid or not _SAFE_THREAD_ID_RE.match(tid):
+        return False
+    checkpointer = getattr(graph, "checkpointer", None)
+    if checkpointer is None or not hasattr(checkpointer, "adelete_thread"):
+        return False
+    try:
+        await checkpointer.adelete_thread(tid)
+        return True
+    except Exception as exc:
+        logger.warning(
+            "Gagal menghapus checkpoint thread %s... (%s)",
+            tid[:8],
+            type(exc).__name__,
+        )
+        return False

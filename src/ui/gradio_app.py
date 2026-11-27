@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import html
+import logging
 import time
 import uuid
 from collections.abc import AsyncIterator, Callable
@@ -12,10 +14,11 @@ import gradio as gr
 from pydantic import ValidationError
 
 from src.config import get_settings
-from src.graph.workflow import stream_agent_turn
+from src.graph.workflow import delete_thread_checkpoint, stream_agent_turn
 from src.rag.sql_engine import execute_safe_sql
 from src.schemas import TaxUserInput
 from src.ui.chat_history import (
+    MAX_SAVED_SESSIONS,
     build_history_radio_choices,
     clear_all_sessions,
     delete_session,
@@ -31,6 +34,7 @@ from src.ui.mcp_tools import (
     hitung_rekonsiliasi_desember,
 )
 from src.ui.rate_limiter import (
+    GlobalBudgetRateLimiter,
     SlidingWindowRateLimiter,
     build_api_key_overrides,
     extract_client_ip,
@@ -111,8 +115,17 @@ DTP_SALARY_PRESETS: tuple[tuple[str, int], ...] = (
 )
 
 
+logger = logging.getLogger(__name__)
+
+
 def _fmt_rp(val: int | float) -> str:
     return format_idr(val)
+
+
+def _safe_title_label(raw_title: Any) -> str:
+    """Bersihkan judul sesi dari markup HTML sebelum dirender di Markdown status sesi."""
+    cleaned = str(raw_title or "Percakapan PPh 21").replace("\r", " ").replace("\n", " ").strip()
+    return html.escape(cleaned[:64] or "Percakapan PPh 21")
 
 
 def _format_ter_readout(gaji_bruto: float, thr: float) -> str:
@@ -131,7 +144,7 @@ def _format_ter_readout(gaji_bruto: float, thr: float) -> str:
 def _format_dtp_readout(gaji_tetap: float, thr: float, kode_klu: str) -> str:
     gaji_v = float(gaji_tetap or 0)
     thr_v = float(thr or 0)
-    klu_clean = (kode_klu or "").strip() or "-"
+    klu_clean = html.escape((kode_klu or "").strip() or "-")
     batas_note = "≤ Rp 10 jt" if gaji_v <= 10_000_000 else "> Rp 10 jt"
     return (
         "<div class='pajakai-readout'>"
@@ -314,7 +327,7 @@ def _select_history_session(
         if msg.role == "assistant" and not msg.metadata and isinstance(msg.content, str):
             msg.content = format_markdown_for_ui(msg.content)
     tid = str(sess["thread_id"])
-    title = str(sess.get("title") or "Percakapan PPh 21")
+    title = _safe_title_label(sess.get("title"))
     return (
         gr.Tabs(selected="tab_chat"),
         restored,
@@ -336,7 +349,7 @@ def _delete_active_session(
         nxt = remaining[0]
         next_tid = str(nxt["thread_id"])
         next_msgs = deserialize_chat_messages(nxt.get("messages", []))
-        next_lbl = f"**Sesi Aktif:** `{next_tid[:8]}...` · {nxt['title']}"
+        next_lbl = f"**Sesi Aktif:** `{next_tid[:8]}...` · {_safe_title_label(nxt.get('title'))}"
     else:
         next_msgs, next_tid, next_lbl = _reset_chat_session()
 
@@ -344,6 +357,23 @@ def _delete_active_session(
         remaining, next_tid if remaining else None, query
     )
     return remaining, next_msgs, next_tid, next_lbl, radio_upd, empty_upd, actions_upd
+
+
+async def _purge_session_threads(graph: Any, thread_ids: list[str]) -> int:
+    """Hapus maksimal MAX_SAVED_SESSIONS+1 thread_id unik pada checkpointer Neon/SQLite."""
+    unique_ids: list[str] = []
+    for raw_tid in thread_ids:
+        tid = str(raw_tid or "").strip()
+        if tid and tid not in unique_ids:
+            unique_ids.append(tid)
+        if len(unique_ids) >= MAX_SAVED_SESSIONS + 1:
+            break
+
+    deleted = 0
+    for tid in unique_ids:
+        if await delete_thread_checkpoint(graph, tid):
+            deleted += 1
+    return deleted
 
 
 def _clear_all_history_sessions() -> tuple[
@@ -575,6 +605,7 @@ def create_gradio_blocks(
     *,
     graph_getter: Callable[[], Any],
     rate_limiter: SlidingWindowRateLimiter,
+    global_limiter: GlobalBudgetRateLimiter | None = None,
     enable_queue: bool = True,
 ) -> gr.Blocks:
     """Bangun aplikasi Gradio 6.32 modern dengan Sidebar, Chat AI, Kalkulator Live, & MCP."""
@@ -590,6 +621,27 @@ def create_gradio_blocks(
     init_dec_readout, init_dec_slip, init_dec_json = _run_quick_december_panel(
         240_000_000, "K/1", 17_600_000, 3_600_000, 0, 12
     )
+
+    async def _handle_delete_active_session(
+        active_tid: str,
+        selected_radio_tid: str | None,
+        sessions: Any,
+        query: str,
+    ) -> tuple[list[dict[str, Any]], list[Any], str, str, Any, Any, Any]:
+        target_tid = (selected_radio_tid or active_tid or "").strip()
+        if target_tid:
+            await _purge_session_threads(graph_getter(), [target_tid])
+        return _delete_active_session(active_tid, selected_radio_tid, sessions, query)
+
+    async def _handle_clear_all_sessions(
+        sessions: Any,
+        active_tid: str,
+    ) -> tuple[list[dict[str, Any]], list[Any], str, str, Any, Any, Any]:
+        tids = [str(s.get("thread_id") or "") for s in normalize_sessions(sessions)]
+        if active_tid:
+            tids.append(active_tid)
+        await _purge_session_threads(graph_getter(), tids)
+        return _clear_all_history_sessions()
 
     async def _chat_stream_handler(
         user_message: str,
@@ -613,7 +665,11 @@ def create_gradio_blocks(
             if active_overrides
             else settings.rate_limit_per_ip_per_hour
         )
-        client_ip = extract_client_ip(request, trust_proxy=settings.trust_proxy_headers)
+        client_ip = extract_client_ip(
+            request,
+            trust_proxy=settings.trust_proxy_headers,
+            trust_proxy_hops=settings.trust_proxy_hops,
+        )
         rl_status = rate_limiter.check_and_consume(client_ip, limit=quota)
         if not rl_status.allowed:
             wait_min = max(1, round(rl_status.retry_after_seconds / 60))
@@ -622,6 +678,16 @@ def create_gradio_blocks(
                 f"tercapai. Silakan coba lagi dalam ~{wait_min} menit, atau buka menu Sidebar "
                 "kiri untuk menggunakan API Key sendiri (BYOK)."
             )
+
+        if active_overrides is None and global_limiter is not None:
+            global_rl = global_limiter.check_and_consume()
+            if not global_rl.allowed:
+                wait_min = max(1, round(global_rl.retry_after_seconds / 60))
+                raise gr.Error(
+                    "Kuota demo publik global server sementara tercapai. "
+                    f"Silakan coba lagi dalam ~{wait_min} menit, atau buka menu Sidebar kiri "
+                    "untuk menggunakan API Key pribadi Anda (BYOK)."
+                )
 
         active_tid = thread_id or str(uuid.uuid4())
         session_md = (
@@ -658,56 +724,65 @@ def create_gradio_blocks(
         )
 
         graph = graph_getter()
-        async for chunk in stream_agent_turn(
-            graph,
-            clean_input,
-            thread_id=active_tid,
-            api_key_overrides=active_overrides,
-        ):
-            ctype = chunk.get("type")
-            data = chunk.get("data")
-            if ctype == "custom" and isinstance(data, dict):
-                node_lbl = str(data.get("node", "graph"))
-                status_txt = str(data.get("status", "Memproses..."))
-                icon, _ = NODE_DISPLAY_META.get(node_lbl, ("⚙️", node_lbl))
-                line = f"- {format_node_label(node_lbl)} — {status_txt}"
-                if not step_lines or step_lines[-1] != line:
-                    step_lines.append(line)
-                live_step = gr.ChatMessage(
-                    role="assistant",
-                    content="\n".join(step_lines),
-                    metadata={"title": f"{icon} {status_txt}", "status": "pending"},
-                )
-                yield (
-                    "",
-                    [*base_history, user_bubble, live_step],
-                    active_tid,
-                    session_md,
-                    gr.update(),
-                    gr.update(),
-                    gr.update(),
-                    gr.update(),
-                )
+        try:
+            async for chunk in stream_agent_turn(
+                graph,
+                clean_input,
+                thread_id=active_tid,
+                api_key_overrides=active_overrides,
+            ):
+                ctype = chunk.get("type")
+                data = chunk.get("data")
+                if ctype == "custom" and isinstance(data, dict):
+                    node_lbl = str(data.get("node", "graph"))
+                    status_txt = str(data.get("status", "Memproses..."))
+                    icon, _ = NODE_DISPLAY_META.get(node_lbl, ("⚙️", node_lbl))
+                    line = f"- {format_node_label(node_lbl)} — {status_txt}"
+                    if not step_lines or step_lines[-1] != line:
+                        step_lines.append(line)
+                    live_step = gr.ChatMessage(
+                        role="assistant",
+                        content="\n".join(step_lines),
+                        metadata={"title": f"{icon} {status_txt}", "status": "pending"},
+                    )
+                    yield (
+                        "",
+                        [*base_history, user_bubble, live_step],
+                        active_tid,
+                        session_md,
+                        gr.update(),
+                        gr.update(),
+                        gr.update(),
+                        gr.update(),
+                    )
 
-            elif ctype == "updates" and isinstance(data, dict):
-                for node_name, upd in data.items():
-                    visited_nodes.append(node_name)
-                    if not isinstance(upd, dict):
-                        continue
-                    if upd.get("router_decision") is not None:
-                        intent_name = getattr(upd["router_decision"], "intent", intent_name)
-                    if upd.get("executed_sql_queries"):
-                        for q in upd["executed_sql_queries"]:
-                            if q != "__RESET__" and q not in sql_queries:
-                                sql_queries.append(q)
-                    if upd.get("fx_rate_info") is not None:
-                        fx_info = upd["fx_rate_info"]
-                    if upd.get("calculation_result") is not None:
-                        calc_res = upd["calculation_result"]
-                    if upd.get("reflection_audit") is not None:
-                        audit_obj = upd["reflection_audit"]
-                    if upd.get("final_answer"):
-                        final_answer = str(upd["final_answer"])
+                elif ctype == "updates" and isinstance(data, dict):
+                    for node_name, upd in data.items():
+                        visited_nodes.append(node_name)
+                        if not isinstance(upd, dict):
+                            continue
+                        if upd.get("router_decision") is not None:
+                            intent_name = getattr(upd["router_decision"], "intent", intent_name)
+                        if upd.get("executed_sql_queries"):
+                            for q in upd["executed_sql_queries"]:
+                                if q != "__RESET__" and q not in sql_queries:
+                                    sql_queries.append(q)
+                        if upd.get("fx_rate_info") is not None:
+                            fx_info = upd["fx_rate_info"]
+                        if upd.get("calculation_result") is not None:
+                            calc_res = upd["calculation_result"]
+                        if upd.get("reflection_audit") is not None:
+                            audit_obj = upd["reflection_audit"]
+                        if upd.get("final_answer"):
+                            final_answer = str(upd["final_answer"])
+        except gr.Error:
+            raise
+        except Exception as exc:
+            logger.warning("Gagal memproses stream chat UI (%s)", type(exc).__name__)
+            raise gr.Error(
+                "Terjadi gangguan sementara pada layanan AI. "
+                "Silakan coba kembali dalam beberapa saat atau periksa API Key BYOK Anda."
+            ) from exc
 
         elapsed = round(time.perf_counter() - t0, 2)
         summary_md = _build_reasoning_summary(
@@ -1140,7 +1215,7 @@ def create_gradio_blocks(
             api_visibility="private",
         )
         delete_session_btn.click(
-            fn=_delete_active_session,
+            fn=_handle_delete_active_session,
             inputs=[thread_state, history_radio, sessions_state, history_search],
             outputs=[
                 sessions_state,
@@ -1154,8 +1229,8 @@ def create_gradio_blocks(
             api_visibility="private",
         )
         clear_all_btn.click(
-            fn=_clear_all_history_sessions,
-            inputs=None,
+            fn=_handle_clear_all_sessions,
+            inputs=[sessions_state, thread_state],
             outputs=[
                 sessions_state,
                 chatbot,

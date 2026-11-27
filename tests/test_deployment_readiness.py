@@ -61,6 +61,51 @@ class TestCheckpointerSelectionAndHealthProbe:
             assert bad_data["checkpointer_backend"] == "postgres"
             assert bad_data["checkpointer_ok"] is False
 
+    async def test_healthz_caches_postgres_probe_within_ttl(self) -> None:
+        from contextlib import asynccontextmanager
+
+        select_calls = 0
+
+        class _CountingCursor:
+            async def __aenter__(self) -> _CountingCursor:
+                return self
+
+            async def __aexit__(self, *_: Any) -> None:
+                return None
+
+            async def execute(self, sql: str) -> None:
+                nonlocal select_calls
+                select_calls += 1
+
+            async def fetchone(self) -> tuple[int]:
+                return (1,)
+
+        class _CountingConn:
+            def cursor(self) -> _CountingCursor:
+                return _CountingCursor()
+
+        class _CountingPool:
+            @asynccontextmanager
+            async def connection(self, timeout: float = 5.0) -> Any:
+                yield _CountingConn()
+
+        class _DummyGraph:
+            pass
+
+        app = create_app(custom_graph=_DummyGraph(), mount_ui=False, health_cache_ttl=10.0)
+        app.state.checkpointer_backend = "postgres"
+        app.state.checkpointer = SimpleNamespace(conn=_CountingPool())
+
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+            for _ in range(5):
+                resp = await client.get("/healthz")
+                assert resp.status_code == 200
+                assert resp.json()["checkpointer_ok"] is True
+
+        # 5 hit berturut-turut dalam TTL 10 detik hanya boleh menembak SELECT 1 tepat 1 kali
+        assert select_calls == 1
+
 
 class TestContainerHardeningAndMigrationConfig:
     """Pengujian keamanan Dockerfile non-root, .dockerignore, Compose, Neon URI, & MCP path."""
@@ -71,9 +116,14 @@ class TestContainerHardeningAndMigrationConfig:
         assert "FROM python:3.12-slim-bookworm AS runtime" in dockerfile
         assert "libgomp1" in dockerfile
         assert "USER appuser" in dockerfile
-        assert "--chown=appuser:appuser" in dockerfile
+        assert "chmod -R a-w /app/src /app/prompts /app/data/pajak.db /app/data/faiss_index" in (
+            dockerfile
+        )
+        assert "chown -R appuser:appuser /app/data/runtime" in dockerfile
         assert "APP_ENV=production" in dockerfile
         assert "TRUST_PROXY_HEADERS=true" in dockerfile
+        assert "TRUST_PROXY_HOPS=1" in dockerfile
+        assert "LOCAL_CHECKPOINT_DB_PATH=/app/data/runtime/checkpoints.db" in dockerfile
         assert "${PORT:-8000}" in dockerfile
         assert "--proxy-headers" in dockerfile
         assert "exec uvicorn src.ui.api_server:app" in dockerfile
@@ -138,3 +188,19 @@ class TestContainerHardeningAndMigrationConfig:
             "hitung_rekonsiliasi_desember",
         ]
         assert all(fn.queue is False for fn in public_fns)
+
+    def test_faiss_checksum_tamper_detection_blocks_corrupted_pickle(self, tmp_path: Path) -> None:
+        import json
+
+        import pytest
+
+        from src.rag.vector_store import _verify_faiss_checksums
+
+        (tmp_path / "index.faiss").write_bytes(b"valid-faiss")
+        (tmp_path / "index.pkl").write_bytes(b"tampered-pickle-payload")
+        (tmp_path / "manifest.json").write_text(
+            json.dumps({"sha256": {"index.pkl": "0" * 64}}),
+            encoding="utf-8",
+        )
+        with pytest.raises(RuntimeError, match="SHA-256"):
+            _verify_faiss_checksums(tmp_path)

@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import math
 import re
 import time
-from collections import Counter
+from collections import Counter, OrderedDict
 from contextlib import suppress
 from functools import lru_cache
 from pathlib import Path
@@ -20,9 +21,10 @@ from src.config import PROJECT_ROOT, get_embeddings, get_settings
 
 logger = logging.getLogger(__name__)
 
-# Disk-backed + in-memory query embedding cache + circuit breaker untuk 429 Google Embedding API
+# Disk-backed (dev) + bounded LRU in-memory query embedding cache + circuit breaker 429
 _CACHE_FILE = PROJECT_ROOT / "data" / "faiss_index" / "query_embed_cache.json"
-_QUERY_EMBED_CACHE: dict[str, list[float]] = {}
+MAX_EMBED_CACHE_ENTRIES = 512
+_QUERY_EMBED_CACHE: OrderedDict[str, list[float]] = OrderedDict()
 _CACHE_LOADED: bool = False
 _EMBED_CIRCUIT_OPEN_UNTIL: float = 0.0
 _EMBED_COOLDOWN_SECONDS: float = 3600.0
@@ -97,15 +99,36 @@ def _resolve_index_dir(index_dir: Path | None = None) -> Path:
     return (path if path.is_absolute() else PROJECT_ROOT / path).resolve()
 
 
+def _verify_faiss_checksums(index_dir: Path) -> None:
+    """Verifikasi SHA-256 index.faiss & index.pkl terhadap manifest.json sebelum deserialisasi."""
+    manifest_path = index_dir / "manifest.json"
+    if not manifest_path.is_file():
+        return
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    expected_hashes = manifest.get("sha256")
+    if not isinstance(expected_hashes, dict):
+        return
+    for filename, expected_hex in expected_hashes.items():
+        target_path = index_dir / filename
+        if not target_path.is_file():
+            raise FileNotFoundError(f"Artefak indeks FAISS tidak ditemukan: {target_path}")
+        actual_hex = hashlib.sha256(target_path.read_bytes()).hexdigest()
+        if actual_hex != str(expected_hex).lower():
+            raise RuntimeError(
+                f"Integritas SHA-256 gagal untuk {filename} — memuat pickle dibatalkan (CWE-502)."
+            )
+
+
 @lru_cache(maxsize=2)
 def load_vector_store(index_dir_str: str | None = None) -> FAISS:
-    """Muat indeks FAISS lokal terpercaya secara cached dengan embedding query."""
+    """Muat indeks FAISS lokal terpercaya (terverifikasi SHA-256) dengan embedding query."""
     index_dir = _resolve_index_dir(Path(index_dir_str) if index_dir_str else None)
     if not (index_dir / "index.faiss").is_file():
         raise FileNotFoundError(
             f"Indeks FAISS tidak ditemukan di {index_dir}. "
             "Jalankan `python -m src.rag.ingest_pdfs` terlebih dulu."
         )
+    _verify_faiss_checksums(index_dir)
     embeddings = get_embeddings(task_type="RETRIEVAL_QUERY")
     return FAISS.load_local(
         str(index_dir),
@@ -123,6 +146,7 @@ def _load_docstore_documents(index_dir_str: str | None = None) -> list[Any]:
             f"Indeks FAISS tidak ditemukan di {index_dir}. "
             "Jalankan `python -m src.rag.ingest_pdfs` terlebih dulu."
         )
+    _verify_faiss_checksums(index_dir)
     store = FAISS.load_local(
         str(index_dir),
         _OfflinePlaceholderEmbeddings(),
@@ -233,17 +257,22 @@ def _bm25_fallback_search(
 
 
 def _embed_query_cached(store: FAISS, query: str) -> list[float]:
-    """Ambil vektor embedding dari cache lokal (disk+memori) atau panggil Google Embedding API."""
+    """Ambil vektor embedding dari LRU cache berbatas (512 entri) atau Google Embedding API."""
     global _CACHE_LOADED, _EMBED_CIRCUIT_OPEN_UNTIL
+    settings = get_settings()
     if not _CACHE_LOADED:
         _CACHE_LOADED = True
-        if _CACHE_FILE.is_file():
+        if settings.app_env != "production" and _CACHE_FILE.is_file():
             with suppress(Exception):
-                _QUERY_EMBED_CACHE.update(json.loads(_CACHE_FILE.read_text(encoding="utf-8")))
+                loaded = json.loads(_CACHE_FILE.read_text(encoding="utf-8"))
+                if isinstance(loaded, dict):
+                    for k, v in list(loaded.items())[-MAX_EMBED_CACHE_ENTRIES:]:
+                        _QUERY_EMBED_CACHE[str(k)] = v
 
-    cache_key = " ".join(query.strip().lower().split())
+    cache_key = " ".join(query.strip().lower().split())[:300]
     cached = _QUERY_EMBED_CACHE.get(cache_key)
     if cached is not None:
+        _QUERY_EMBED_CACHE.move_to_end(cache_key)
         return cached
 
     if time.monotonic() < _EMBED_CIRCUIT_OPEN_UNTIL:
@@ -252,9 +281,14 @@ def _embed_query_cached(store: FAISS, query: str) -> list[float]:
     try:
         vec = store.embedding_function.embed_query(query)
         _QUERY_EMBED_CACHE[cache_key] = vec
-        with suppress(Exception):
-            _CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
-            _CACHE_FILE.write_text(json.dumps(_QUERY_EMBED_CACHE), encoding="utf-8")
+        _QUERY_EMBED_CACHE.move_to_end(cache_key)
+        while len(_QUERY_EMBED_CACHE) > MAX_EMBED_CACHE_ENTRIES:
+            _QUERY_EMBED_CACHE.popitem(last=False)
+        # Di produksi, kontainer berjalan read-only sehingga tidak menulis file cache ke disk
+        if settings.app_env != "production":
+            with suppress(Exception):
+                _CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
+                _CACHE_FILE.write_text(json.dumps(_QUERY_EMBED_CACHE), encoding="utf-8")
         return vec
     except Exception as exc:
         if "429" in str(exc) or "RESOURCE_EXHAUSTED" in str(exc):

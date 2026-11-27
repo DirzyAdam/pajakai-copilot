@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import csv
+import hashlib
 import importlib.metadata
 import json
+import sqlite3
 from itertools import pairwise
 
 from packaging.version import Version
@@ -71,6 +74,37 @@ class TestKnowledgeBaseAndEvalArtifacts:
         per_reg = manifest["chunks_per_regulasi"]
         assert set(per_reg.keys()) == {"PP 58/2023", "PMK 168/2023", "PMK 105/2025"}
         assert sum(per_reg.values()) == manifest["total_chunks"]
+
+        # Verifikasi integritas SHA-256 artefak FAISS & pickle terhadap manifest (CWE-502)
+        expected_hashes = manifest.get("sha256")
+        assert isinstance(expected_hashes, dict)
+        for filename in ("index.faiss", "index.pkl"):
+            actual_hex = hashlib.sha256((idx_dir / filename).read_bytes()).hexdigest()
+            assert actual_hex == expected_hashes[filename]
+
+    def test_pajak_db_contains_only_four_official_tables_and_matches_csvs(self) -> None:
+        db_path = PROJECT_ROOT / "data" / "pajak.db"
+        conn = sqlite3.connect(f"{db_path.resolve().as_uri()}?mode=ro", uri=True)
+        try:
+            objects = conn.execute(
+                "SELECT type, name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'"
+            ).fetchall()
+        finally:
+            conn.close()
+
+        tables = {name for obj_type, name in objects if obj_type == "table"}
+        forbidden_types = {obj_type for obj_type, _ in objects if obj_type in ("trigger", "view")}
+        assert tables == {"ptkp_reference", "ter_rates", "pasal17_brackets", "klu_dtp_2026"}
+        assert not forbidden_types
+
+        csv_dir = PROJECT_ROOT / "data" / "seed_csv"
+        for table_name in sorted(tables):
+            with (csv_dir / f"{table_name}.csv").open(encoding="utf-8", newline="") as f:
+                csv_count = sum(1 for _ in csv.DictReader(f))
+            db_count = int(
+                execute_safe_sql(f"SELECT COUNT(*) AS n FROM {table_name}")["rows"][0]["n"]
+            )
+            assert db_count == csv_count
 
     def test_benchmark_experiment_results_meet_production_kpi_floors(self) -> None:
         results_path = PROJECT_ROOT / "evals" / "experiment_results.json"

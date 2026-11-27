@@ -9,8 +9,14 @@ from unittest.mock import patch
 import gradio as gr
 import httpx
 
+from src.config import Settings, get_fast_llm
 from src.graph.observability import anonymize_payload
-from src.graph.workflow import build_pajak_graph, open_checkpointer, run_agent_turn
+from src.graph.workflow import (
+    build_pajak_graph,
+    delete_thread_checkpoint,
+    open_checkpointer,
+    run_agent_turn,
+)
 from src.rag.vector_store import load_vector_store, retrieve_legal_docs
 from src.schemas import VALID_PTKP_CODES, ExtractedTaxParams, ReflectionAudit, RouterDecision
 from src.ui.api_server import create_app
@@ -34,6 +40,7 @@ from src.ui.gradio_app import (
     _format_dtp_readout,
     _format_ter_readout,
     _pick_klu_from_table,
+    _purge_session_threads,
     _run_quick_december,
     _run_quick_dtp,
     _run_quick_ter,
@@ -48,6 +55,7 @@ from src.ui.mcp_tools import (
     hitung_rekonsiliasi_desember,
 )
 from src.ui.rate_limiter import (
+    GlobalBudgetRateLimiter,
     SlidingWindowRateLimiter,
     build_api_key_overrides,
     extract_client_ip,
@@ -90,15 +98,47 @@ class TestSlidingWindowRateLimiterAndIPExtraction:
         assert recovered.allowed is True
         assert recovered.remaining == 14
 
-    def test_extract_client_ip_proxy_awareness(self) -> None:
-        fake_req = SimpleNamespace(
-            headers={"x-forwarded-for": "198.51.100.7, 10.0.0.1"},
+    def test_extract_client_ip_proxy_awareness_and_anti_xff_spoofing(self) -> None:
+        spoofed_req = SimpleNamespace(
+            headers={"x-forwarded-for": "1.2.3.4, invalid-ip, 198.51.100.7"},
             client=SimpleNamespace(host="127.0.0.1"),
         )
         # Secara default (trust_proxy=False) tidak boleh tertipu spoof header X-Forwarded-For
-        assert extract_client_ip(fake_req, trust_proxy=False) == "127.0.0.1"
-        # Saat di belakang Cloud Run / Railway (trust_proxy=True), ambil IP klien pertama
-        assert extract_client_ip(fake_req, trust_proxy=True) == "198.51.100.7"
+        assert extract_client_ip(spoofed_req, trust_proxy=False) == "127.0.0.1"
+        # Di belakang Cloud Run (1 hop), ambil IP paling kanan (asli dari Google Edge),
+        # bukan 1.2.3.4 yang dipalsukan penyerang di sisi kiri!
+        assert extract_client_ip(spoofed_req, trust_proxy=True, trust_proxy_hops=1) == (
+            "198.51.100.7"
+        )
+        # Dengan 2 proxy hop (mis. Cloudflare -> Cloud Run), ambil hop ke-2 dari kanan
+        assert extract_client_ip(spoofed_req, trust_proxy=True, trust_proxy_hops=2) == "1.2.3.4"
+
+    def test_global_budget_cap_and_bounded_memory_buckets(self) -> None:
+        now_box = [1000.0]
+        global_rl = GlobalBudgetRateLimiter(
+            hourly_limit=2,
+            daily_limit=3,
+            clock=lambda: now_box[0],
+        )
+        assert global_rl.check_and_consume().allowed is True
+        assert global_rl.check_and_consume().allowed is True
+        # Permintaan ke-3 dalam 1 jam wajib diblokir secara global lintas IP
+        blocked_hr = global_rl.check_and_consume()
+        assert blocked_hr.allowed is False
+        assert blocked_hr.client_ip == "global_hourly"
+
+        # Majukan 1 jam + 1 detik -> kuota jam pulih, jatah ke-3 harian masuk, ke-4 diblokir harian
+        now_box[0] += 3601.0
+        assert global_rl.check_and_consume().allowed is True
+        blocked_day = global_rl.check_and_consume()
+        assert blocked_day.allowed is False
+        assert blocked_day.client_ip == "global_daily"
+
+        # Pastikan SlidingWindowRateLimiter membatasi jumlah bucket IP agar tahan banjir OOM
+        bounded = SlidingWindowRateLimiter(window_seconds=3600, max_buckets=5)
+        for i in range(40):
+            bounded.check_and_consume(f"198.51.100.{i}", limit=15)
+        assert len(bounded._hits) <= 5
 
 
 class TestBYOKZeroLeakGuarantee:
@@ -119,8 +159,70 @@ class TestBYOKZeroLeakGuarantee:
         assert cleared == {}
         assert "dihapus" in clear_md
 
-        # Kunci terlalu pendek diabaikan
+        # Kunci terlalu pendek atau prefix palsu diabaikan agar tidak bisa naik kuota BYOK
         assert build_api_key_overrides("short", "   ") is None
+        assert build_api_key_overrides("111111111111111111111111", "fake_groq_1234567890") is None
+
+    def test_strict_byok_isolation_never_falls_back_to_server_keys(self) -> None:
+        cfg = Settings(
+            _env_file=None,
+            GOOGLE_API_KEY="AIzaSyServerSecretGoogleKeyShouldNotLeak1",
+            GROQ_API_KEY="gsk_ServerSecretGroqKeyShouldNotBeUsed123",
+        )
+        # Pengguna hanya membawa Google BYOK -> tidak boleh ada fallback ke Groq milik server!
+        google_only = get_fast_llm(
+            settings=cfg,
+            api_key_overrides={"google_genai": "AIzaSyUserOwnedGoogleKeyOnly123456789"},
+        )
+        assert not hasattr(google_only, "fallbacks")
+
+        # Pengguna hanya membawa Groq BYOK -> primary langsung pakai Groq milik pengguna!
+        groq_only = get_fast_llm(
+            settings=cfg,
+            api_key_overrides={"groq": "gsk_UserOwnedGroqKeyOnly1234567890123"},
+        )
+        primary_runnable = getattr(groq_only, "runnable", groq_only)
+        assert "gemini" not in str(getattr(primary_runnable, "model_name", "")).lower()
+
+    async def test_delete_and_clear_history_also_purge_checkpointer_threads(self) -> None:
+        decision = RouterDecision(
+            intent="tax_calculation",
+            extracted_params=ExtractedTaxParams(gaji_bruto=6_000_000, status_ptkp="TK/0"),
+        )
+        audit = ReflectionAudit(
+            is_approved=True,
+            math_consistent=True,
+            citations_grounded=True,
+            revision_feedback=None,
+        )
+        fake_llm = FakeChatModel(
+            text_responses=["Estimasi PPh 21 Anda Rp 45.000 sesuai PP 58/2023 dan PMK 168/2023."],
+            structured_map={RouterDecision: [decision], ReflectionAudit: [audit]},
+        )
+        mock_docs = [{"citation": "[PP 58/2023 | Pasal 2 | hlm. 4]", "content": "TER A"}]
+        tid1 = "thread-delete-one-001"
+        tid2 = "thread-delete-two-002"
+
+        with patch("src.graph.nodes.retrieve_legal_docs", return_value=mock_docs):
+            async with open_checkpointer(use_postgres=False, sqlite_path=":memory:") as cp:
+                graph = build_pajak_graph(checkpointer=cp, enable_reflection=True)
+                for tid in (tid1, tid2):
+                    await run_agent_turn(
+                        graph,
+                        "Hitung PPh 21 gaji Rp 6.000.000 status TK/0",
+                        thread_id=tid,
+                        extra_configurable={"fast_llm": fake_llm, "strong_llm": fake_llm},
+                    )
+                    assert await cp.aget_tuple({"configurable": {"thread_id": tid}}) is not None
+
+                # Hapus 1 sesi -> wajib terhapus di checkpointer, sesi lain tetap utuh
+                assert await delete_thread_checkpoint(graph, tid1) is True
+                assert await cp.aget_tuple({"configurable": {"thread_id": tid1}}) is None
+                assert await cp.aget_tuple({"configurable": {"thread_id": tid2}}) is not None
+
+                # Bersihkan sesi tersisa + abaikan thread_id ilegal
+                assert await _purge_session_threads(graph, [tid2, "bad!\n"]) == 1
+                assert await cp.aget_tuple({"configurable": {"thread_id": tid2}}) is None
 
     async def test_byok_keys_never_persisted_to_sqlite_checkpoint_or_trace(self) -> None:
         secret_google = "AIzaSyZeroLeakVerificationKey123456789"
@@ -271,8 +373,12 @@ class TestMCPToolsAndQuickCalculators:
         assert _extract_starter_prompt(starter_evt) == "Simulasi K/0"
 
         assert "Rp 20.000.000" in _format_ter_readout(10_000_000, 10_000_000)
+        xss_readout = _format_dtp_readout(8_500_000, 0, "<img src=x onerror=alert(1)>")
+        assert "<img" not in xss_readout
+        assert "&lt;img" in xss_readout
         assert "13111" in _format_dtp_readout(8_500_000, 0, "13111")
         assert "Rp 240.000.000" in _format_dec_readout(240_000_000, 17_600_000, 12)
+        assert cari_pasal_pph21("x" * 301)["status"] == "validation_error"
 
         assert "K/0" in _build_ter_handoff_prompt(10_000_000, 5_000_000, "K/0")
         assert "55110" in _build_dtp_handoff_prompt(8_500_000, 0, "TK/0", "55110")
@@ -497,3 +603,52 @@ class TestFastAPIHybridEndpoints:
                 headers={"X-Google-Api-Key": "AIzaSyValidLengthUserProvidedKey123"},
             )
             assert r_byok.status_code == 200
+            assert r_byok.headers.get("x-content-type-options") == "nosniff"
+            assert r_byok.headers.get("x-frame-options") == "DENY"
+            assert r_byok.headers.get("cache-control") == "no-store"
+
+    async def test_security_middleware_413_thread_validation_and_global_demo_cap(self) -> None:
+        class _StubGraph:
+            async def ainvoke(self, inputs: dict[str, Any], config: Any = None) -> dict[str, Any]:
+                return {
+                    "final_answer": "OK",
+                    "router_decision": RouterDecision(intent="legal_qa"),
+                    "node_trajectory": ["router_node", "finalize_node"],
+                }
+
+        app = create_app(
+            custom_graph=_StubGraph(),
+            custom_rate_limiter=SlidingWindowRateLimiter(window_seconds=3600),
+            custom_global_limiter=GlobalBudgetRateLimiter(hourly_limit=1, daily_limit=1),
+            mount_ui=False,
+        )
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+            # 1. Payload > 64 KB pada /api/v1/chat wajib ditolak HTTP 413
+            oversized = await client.post(
+                "/api/v1/chat",
+                content=("{" + '"message":"' + ("A" * 70_000) + '"}').encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+            )
+            assert oversized.status_code == 413
+            assert oversized.headers.get("x-content-type-options") == "nosniff"
+
+            # 2. thread_id lemah/ilegal (<6 char atau karakter berbahaya) ditolak HTTP 422
+            bad_tid = await client.post(
+                "/api/v1/chat",
+                json={"message": "Halo", "thread_id": "1"},
+            )
+            assert bad_tid.status_code == 422
+
+            # 3. Kuota global demo = 1 -> permintaan ke-1 lolos, ke-2 diblokir 429,
+            #    tetapi pengguna BYOK tetap boleh masuk 200 OK!
+            first = await client.post("/api/v1/chat", json={"message": "Hit global pertama"})
+            assert first.status_code == 200
+            second = await client.post("/api/v1/chat", json={"message": "Hit global kedua"})
+            assert second.status_code == 429
+            byok_ok = await client.post(
+                "/api/v1/chat",
+                json={"message": "BYOK melewati kuota global server"},
+                headers={"X-Google-Api-Key": "AIzaSyValidUserByokKeyForGlobalTest1"},
+            )
+            assert byok_ok.status_code == 200

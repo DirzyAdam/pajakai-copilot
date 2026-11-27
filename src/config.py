@@ -143,6 +143,36 @@ class Settings(BaseSettings):
         default=False,
         alias="TRUST_PROXY_HEADERS",
     )
+    trust_proxy_hops: int = Field(
+        default=1,
+        ge=1,
+        le=5,
+        alias="TRUST_PROXY_HOPS",
+    )
+    global_rate_limit_per_hour: int = Field(
+        default=120,
+        ge=1,
+        le=10000,
+        alias="GLOBAL_RATE_LIMIT_PER_HOUR",
+    )
+    global_rate_limit_per_day: int = Field(
+        default=400,
+        ge=1,
+        le=50000,
+        alias="GLOBAL_RATE_LIMIT_PER_DAY",
+    )
+    http_burst_limit_per_minute: int = Field(
+        default=180,
+        ge=10,
+        le=5000,
+        alias="HTTP_BURST_LIMIT_PER_MINUTE",
+    )
+    mcp_rate_limit_per_minute: int = Field(
+        default=60,
+        ge=5,
+        le=1000,
+        alias="MCP_RATE_LIMIT_PER_MINUTE",
+    )
 
 
 def parse_model_spec(model_spec: str) -> tuple[str, str]:
@@ -173,9 +203,9 @@ def _resolve_provider_api_key(
     settings: Settings,
     api_key_overrides: dict[str, str] | None = None,
 ) -> str | None:
-    """Ambil API key yang sesuai untuk provider tertentu (mendukung BYOK override)."""
-    if api_key_overrides and provider in api_key_overrides and api_key_overrides[provider]:
-        return api_key_overrides[provider]
+    """Ambil API key provider dengan isolasi ketat BYOK (dilarang jatuh ke kunci server)."""
+    if api_key_overrides:
+        return api_key_overrides.get(provider) or None
     if provider == "google_genai" and settings.google_api_key:
         return settings.google_api_key.get_secret_value()
     if provider == "groq" and settings.groq_api_key:
@@ -222,28 +252,46 @@ def build_chat_model(
     return init_chat_model(**init_kwargs)
 
 
-def _build_fallback_models(
+def _build_tier_llm(
     primary_spec: str,
     preferred_fallback_spec: str,
     *,
     temperature: float,
     settings: Settings,
     api_key_overrides: dict[str, str] | None = None,
-) -> list[BaseChatModel]:
-    """Bangun rantai fallback multi-model Groq (24.000 TPM gabungan) tanpa duplikasi."""
-    specs: list[str] = []
-    for candidate in (preferred_fallback_spec, *GROQ_FALLBACK_POOL):
-        if candidate and candidate != primary_spec and candidate not in specs:
-            specs.append(candidate)
-    return [
+) -> Runnable:
+    """Bangun rantai model per tier dengan isolasi ketat BYOK & circuit breaker Gemini."""
+    ordered_specs: list[str] = []
+    for candidate in (primary_spec, preferred_fallback_spec, *GROQ_FALLBACK_POOL):
+        if candidate and candidate not in ordered_specs:
+            ordered_specs.append(candidate)
+
+    if api_key_overrides:
+        allowed_providers = {prov for prov, key in api_key_overrides.items() if key}
+        ordered_specs = [
+            spec for spec in ordered_specs if parse_model_spec(spec)[0] in allowed_providers
+        ]
+        if not ordered_specs:
+            raise ValueError(
+                "Kunci BYOK tidak cocok dengan provider model yang dikonfigurasi "
+                "(gunakan kunci Google AI Studio 'AIza...' atau Groq 'gsk_...')."
+            )
+
+    models = [
         build_chat_model(
             spec,
             temperature=temperature,
             settings=settings,
             api_key_overrides=api_key_overrides,
         )
-        for spec in specs
+        for spec in ordered_specs
     ]
+    if len(models) == 1:
+        return models[0]
+    # Circuit breaker hanya berlaku untuk kunci demo server agar kunci BYOK tidak terdampak
+    if not api_key_overrides and is_gemini_circuit_open():
+        return models[1].with_fallbacks([*models[2:], models[0]])
+    return models[0].with_fallbacks(models[1:])
 
 
 def get_fast_llm(
@@ -252,24 +300,15 @@ def get_fast_llm(
     settings: Settings | None = None,
     api_key_overrides: dict[str, str] | None = None,
 ) -> Runnable:
-    """Bangun Tier Cepat dengan circuit breaker Gemini & menghormati FAST_MODEL_FALLBACK utama."""
+    """Bangun Tier Cepat dengan circuit breaker Gemini & isolasi keras BYOK."""
     cfg = settings or get_settings()
-    primary = build_chat_model(
-        cfg.fast_model_primary,
-        temperature=temperature,
-        settings=cfg,
-        api_key_overrides=api_key_overrides,
-    )
-    fallbacks = _build_fallback_models(
+    return _build_tier_llm(
         cfg.fast_model_primary,
         cfg.fast_model_fallback,
         temperature=temperature,
         settings=cfg,
         api_key_overrides=api_key_overrides,
     )
-    if is_gemini_circuit_open() and fallbacks:
-        return fallbacks[0].with_fallbacks([*fallbacks[1:], primary])
-    return primary.with_fallbacks(fallbacks)
 
 
 def get_strong_llm(
@@ -278,24 +317,15 @@ def get_strong_llm(
     settings: Settings | None = None,
     api_key_overrides: dict[str, str] | None = None,
 ) -> Runnable:
-    """Bangun Tier Kuat dengan circuit breaker Gemini & menghormati STRONG_MODEL_FALLBACK utama."""
+    """Bangun Tier Kuat dengan circuit breaker Gemini & isolasi keras BYOK."""
     cfg = settings or get_settings()
-    primary = build_chat_model(
-        cfg.strong_model_primary,
-        temperature=temperature,
-        settings=cfg,
-        api_key_overrides=api_key_overrides,
-    )
-    fallbacks = _build_fallback_models(
+    return _build_tier_llm(
         cfg.strong_model_primary,
         cfg.strong_model_fallback,
         temperature=temperature,
         settings=cfg,
         api_key_overrides=api_key_overrides,
     )
-    if is_gemini_circuit_open() and fallbacks:
-        return fallbacks[0].with_fallbacks([*fallbacks[1:], primary])
-    return primary.with_fallbacks(fallbacks)
 
 
 def get_embeddings(

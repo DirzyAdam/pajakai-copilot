@@ -15,7 +15,7 @@ COPY pyproject.toml uv.lock .python-version ./
 RUN uv sync --frozen --no-dev --no-install-project
 
 # ==============================================================================
-# Stage 2: Runtime Non-Root — python:3.12-slim + libgomp1 (faiss-cpu) + appuser
+# Stage 2: Runtime Non-Root & Read-Only Artifacts — python:3.12-slim + appuser
 # ==============================================================================
 FROM python:3.12-slim-bookworm AS runtime
 
@@ -27,25 +27,31 @@ RUN apt-get update \
 
 WORKDIR /app
 
-# Salin virtual environment terisolasi hasil Stage 1
-COPY --from=builder --chown=appuser:appuser /app/.venv /app/.venv
+# Salin virtual environment terisolasi hasil Stage 1 (read-only bagi appuser)
+COPY --from=builder /app/.venv /app/.venv
 
 # Salin kode aplikasi, prompt modular 7 bagian, & artefak RAG runtime (~1.3 MB)
-COPY --chown=appuser:appuser src/ ./src/
-COPY --chown=appuser:appuser prompts/ ./prompts/
-COPY --chown=appuser:appuser data/pajak.db ./data/pajak.db
-COPY --chown=appuser:appuser data/faiss_index/index.faiss ./data/faiss_index/index.faiss
-COPY --chown=appuser:appuser data/faiss_index/index.pkl ./data/faiss_index/index.pkl
-COPY --chown=appuser:appuser data/faiss_index/manifest.json ./data/faiss_index/manifest.json
+# Dimiliki oleh root:root & dikunci read-only agar appuser tidak dapat memodifikasi kode,
+# tabel regulasi pajak.db, maupun berkas pickle FAISS (mitigasi CWE-502 & tamper-resistance).
+COPY src/ ./src/
+COPY prompts/ ./prompts/
+COPY data/pajak.db ./data/pajak.db
+COPY data/faiss_index/index.faiss ./data/faiss_index/index.faiss
+COPY data/faiss_index/index.pkl ./data/faiss_index/index.pkl
+COPY data/faiss_index/manifest.json ./data/faiss_index/manifest.json
 
-# Pastikan kepemilikan direktori data agar fallback SQLite tetap aman bila DATABASE_URL kosong
-RUN chown -R appuser:appuser /app/data
+# Kunci izin baca-saja untuk seluruh artefak statis; sediakan direktori runtime terpisah untuk appuser
+RUN chmod -R a-w /app/src /app/prompts /app/data/pajak.db /app/data/faiss_index \
+    && mkdir -p /app/data/runtime \
+    && chown -R appuser:appuser /app/data/runtime
 
 ENV PATH="/app/.venv/bin:$PATH" \
     PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     APP_ENV=production \
     TRUST_PROXY_HEADERS=true \
+    TRUST_PROXY_HOPS=1 \
+    LOCAL_CHECKPOINT_DB_PATH=/app/data/runtime/checkpoints.db \
     PORT=8000
 
 USER appuser

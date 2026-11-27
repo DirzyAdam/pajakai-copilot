@@ -144,10 +144,10 @@ def cari_pasal_pph21(
         Dictionary berisi status, jumlah_hasil, dan daftar hasil kutipan beserta citation.
     """
     cleaned_q = (pertanyaan_hukum or "").strip()
-    if len(cleaned_q) < 3:
+    if len(cleaned_q) < 3 or len(cleaned_q) > 300:
         return {
             "status": "validation_error",
-            "message": "pertanyaan_hukum minimal terdiri dari 3 karakter.",
+            "message": "pertanyaan_hukum harus terdiri dari 3 hingga 300 karakter.",
         }
 
     reg_filter = regulasi.strip() if regulasi and regulasi.strip() else None

@@ -9,5 +9,9 @@
   "chunk_size": 1000,
   "chunk_overlap": 200,
   "embedding_model": "gemini-embedding-001",
-  "embedding_dimensions": 768
+  "embedding_dimensions": 768,
+  "sha256": {
+    "index.faiss": "e1f02faa71d5d03f3bca539a91d8bd214764c455ddd831a03771268ceb011241",
+    "index.pkl": "7e679df1629dbb955c65b19c50a81ad65b6a6c64a46e1e8a3141945a89e854b1"
+  }
 }
