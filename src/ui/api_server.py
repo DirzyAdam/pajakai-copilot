@@ -1,4 +1,4 @@
-"""Server ASGI Hybrid PajakAI Copilot: FastAPI (/healthz, /api/v1/chat) + Gradio MCP Server."""
+"""Server ASGI Hybrid PajakAI Copilot: FastAPI (/health, /api/v1/chat) + Gradio MCP Server."""
 
 from __future__ import annotations
 
@@ -192,7 +192,7 @@ class _SecurityHardeningMiddleware:
 
 
 class HealthResponse(BaseModel):
-    """Skema respons readiness/liveness probe GET /healthz."""
+    """Skema respons readiness/liveness probe GET /health (alias /healthz)."""
 
     status: str
     app_env: str
@@ -306,7 +306,8 @@ def create_app(
             app.state.pajak_graph = graph
         return graph
 
-    @app.get("/healthz", response_model=HealthResponse, tags=["System"])
+    @app.get("/health", response_model=HealthResponse, tags=["System"])
+    @app.get("/healthz", response_model=HealthResponse, tags=["System"], include_in_schema=False)
     async def healthz() -> JSONResponse:
         """Readiness & liveness probe ber-cache TTL 10 detik untuk melindungi kuota Neon."""
         default_backend = (
@@ -540,7 +541,7 @@ def create_app(
             css=CUSTOM_CSS,
             footer_links=[
                 {"label": "Swagger API (/docs)", "url": "/docs"},
-                {"label": "Health Check (/healthz)", "url": "/healthz"},
+                {"label": "Health Check (/health)", "url": "/health"},
                 {"label": "MCP Server", "url": "/gradio_api/mcp/"},
             ],
         )

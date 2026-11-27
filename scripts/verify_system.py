@@ -785,17 +785,17 @@ async def _verify_api_and_mcp_live() -> bool:
         async with httpx.AsyncClient(timeout=5.0) as client:
             for _ in range(30):
                 try:
-                    if (await client.get(f"{base_url}/healthz")).status_code == 200:
+                    if (await client.get(f"{base_url}/health")).status_code == 200:
                         ready = True
                         break
                 except Exception:
                     await asyncio.sleep(0.25)
 
             if not ready:
-                _print("FAIL", "Live Uvicorn Server", "Server tidak merespons /healthz")
+                _print("FAIL", "Live Uvicorn Server", "Server tidak merespons /health")
                 return False
 
-            h_resp = await client.get(f"{base_url}/healthz")
+            h_resp = await client.get(f"{base_url}/health")
             d_resp = await client.get(f"{base_url}/docs")
             ui_resp = await client.get(f"{base_url}/")
 
@@ -807,7 +807,7 @@ async def _verify_api_and_mcp_live() -> bool:
         )
         _print(
             "PASS" if http_ok else "FAIL",
-            "Live HTTP Endpoints (/healthz, /docs, /)",
+            "Live HTTP Endpoints (/health, /docs, /)",
             f"health={h_resp.status_code}, docs={d_resp.status_code}, ui={ui_resp.status_code}",
         )
 

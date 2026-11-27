@@ -12,7 +12,7 @@ Asisten AI *agentic* untuk simulasi dan verifikasi **PPh 21 Pegawai Tetap Indone
 | :--- | :--- |
 | **Orkestrasi Agentic** | LangGraph `StateGraph` (*Router* + *Parallel Fan-Out* + *Code Delegation* `Decimal` + *Hybrid Reflection*) dengan *Hybrid Model Routing* (Google Gemini primary + Groq *cross-provider fallback*) |
 | **Hybrid RAG & Regulasi** | SQLite *read-only* 3 lapis `sqlglot` (`data/pajak.db`: 8 PTKP, 125 TER A/B/C, 5 Pasal 17, 133 KLU DTP 2026) + FAISS 305 *chunk* (`gemini-embedding-001` 768-dim) dengan *fallback* BM25 lokal offline (`< 3 ms`) |
-| **Antarmuka & Protokol** | FastAPI (`/healthz`, `/docs`, `/api/v1/chat` JSON/SSE) + Gradio 6.32 UI Fintech (*streaming v2*, KaTeX math, Riwayat Chat privat `gr.BrowserState`) + Remote MCP Server 4 *tools* (`/gradio_api/mcp/`) |
+| **Antarmuka & Protokol** | FastAPI (`/health`, `/docs`, `/api/v1/chat` JSON/SSE) + Gradio 6.32 UI Fintech (*streaming v2*, KaTeX math, Riwayat Chat privat `gr.BrowserState`) + Remote MCP Server 4 *tools* (`/gradio_api/mcp/`) |
 | **Persistensi & Deployment** | `AsyncPostgresSaver` (Neon Free Postgres, `AsyncConnectionPool` tahan *auto-suspend*) / `AsyncSqliteSaver` (lokal), multi-stage non-root `Dockerfile`, `docker-compose.yml`, & runbook [Google Cloud Run](docs/DEPLOYMENT_CLOUD_RUN.md) |
 | **Evaluasi & CI/CD** | LangSmith (`pajakai-golden-v1`, 45 kasus × 3 eksperimen + 5 skenario *Multi-Turn*), redaksi PII/secret otomatis, serta GitHub Actions 2-Job Quality Gate ([eval_ci.yml](.github/workflows/eval_ci.yml)) |
 
@@ -40,7 +40,7 @@ flowchart LR
 
     subgraph ASGI["Server Hybrid FastAPI + Gradio 6.32 (src/ui/api_server.py)"]
         RL["Sliding-Window IP Rate Limiter<br/>(15 req/jam Demo · 60 req/jam BYOK)"]
-        API["GET /healthz · POST /api/v1/chat"]
+        API["GET /health · POST /api/v1/chat"]
         UI["Gradio 6.32 UI (path='/')<br/>Theme Emerald-Slate + gr.BrowserState"]
         MCP["Gradio MCP Server<br/>(/gradio_api/mcp/ · 4 Public Tools)"]
     end
@@ -108,7 +108,7 @@ docker compose up --build
 Endpoint lokal yang langsung tersedia:
 - **Gradio Agentic UI, Riwayat Chat & Kalkulator Cepat (\$0 LLM):** `http://127.0.0.1:8000/`
 - **Swagger OpenAPI Docs (`POST /api/v1/chat` JSON/SSE):** `http://127.0.0.1:8000/docs`
-- **Readiness / Liveness Probe:** `http://127.0.0.1:8000/healthz`
+- **Readiness / Liveness Probe:** `http://127.0.0.1:8000/health` *(alias lokal: `/healthz`)*
 - **Remote MCP Server (Streamable HTTP & SSE):** `http://127.0.0.1:8000/gradio_api/mcp/` dan `http://127.0.0.1:8000/gradio_api/mcp/sse`
 
 ### 5. Integrasi MCP Server (Claude Desktop / Cursor)

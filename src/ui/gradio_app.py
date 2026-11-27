@@ -908,7 +908,7 @@ def create_gradio_blocks(
                 gr.Markdown(f"```json\n{MCP_SNIPPET_JSON}\n```", buttons=["copy"])
                 with gr.Row():
                     gr.Button("📄 Swagger /docs", link="/docs", link_target="_blank", size="sm")
-                    gr.Button("💚 /healthz", link="/healthz", link_target="_blank", size="sm")
+                    gr.Button("💚 /health", link="/health", link_target="_blank", size="sm")
 
             gr.Markdown(
                 "---\n"

@@ -21,8 +21,8 @@ async def _check_health_and_http(
     *,
     expect_postgres: bool,
 ) -> bool:
-    """Verifikasi /healthz, /docs, dan root Gradio UI /."""
-    h_resp = await client.get(f"{base_url}/healthz")
+    """Verifikasi /health, /docs, dan root Gradio UI /."""
+    h_resp = await client.get(f"{base_url}/health")
     d_resp = await client.get(f"{base_url}/docs")
     ui_resp = await client.get(f"{base_url}/")
 
@@ -40,7 +40,7 @@ async def _check_health_and_http(
 
     _print(
         "PASS" if health_ok else "FAIL",
-        "Probe GET /healthz",
+        "Probe GET /health",
         f"http={h_resp.status_code}, backend={h_data.get('checkpointer_backend')}, "
         f"cp_ok={h_data.get('checkpointer_ok')}, ter={h_data.get('ter_rows')}, "
         f"klu={h_data.get('klu_rows')}",
@@ -211,7 +211,7 @@ def main() -> int:
     parser.add_argument(
         "--expect-postgres",
         action="store_true",
-        help="Wajibkan /healthz melaporkan checkpointer_backend == 'postgres'",
+        help="Wajibkan /health melaporkan checkpointer_backend == 'postgres'",
     )
     parser.add_argument(
         "--mode",

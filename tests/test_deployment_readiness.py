@@ -1,4 +1,4 @@
-"""Unit test kesiapan produksi: checkpointer Neon/SQLite, /healthz, Docker, & MCP fast path."""
+"""Unit test kesiapan produksi: checkpointer Neon/SQLite, /health, Docker, & MCP fast path."""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ from src.ui.api_server import create_app
 
 
 class TestCheckpointerSelectionAndHealthProbe:
-    """Pengujian auto-seleksi backend checkpointer & probe degradasi HTTP 503 di /healthz."""
+    """Pengujian auto-seleksi backend checkpointer & probe degradasi HTTP 503 di /health."""
 
     def test_resolve_checkpointer_backend_selection(self) -> None:
         pg_uri = SecretStr("postgresql://user:pass@ep-demo-pooler.neon.tech/neondb?sslmode=require")
@@ -40,26 +40,33 @@ class TestCheckpointerSelectionAndHealthProbe:
         app = create_app(custom_graph=_DummyGraph(), mount_ui=False)
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
-            ok_resp = await client.get("/healthz")
-            assert ok_resp.status_code == 200
-            data = ok_resp.json()
-            assert data["status"] == "ok"
-            assert data["checkpointer_backend"] == "custom"
-            assert data["checkpointer_ok"] is True
+            # OpenAPI schema hanya mengekspos /health (GFE Cloud Run mereservasi /healthz)
+            schema_paths = (await client.get("/openapi.json")).json()["paths"]
+            assert "/health" in schema_paths
+            assert "/healthz" not in schema_paths
 
-            # Simulasikan Postgres checkpointer terputus -> /healthz wajib mengembalikan 503
+            for path in ("/health", "/healthz"):
+                ok_resp = await client.get(path)
+                assert ok_resp.status_code == 200
+                data = ok_resp.json()
+                assert data["status"] == "ok"
+                assert data["checkpointer_backend"] == "custom"
+                assert data["checkpointer_ok"] is True
+
+            # Simulasikan Postgres checkpointer terputus -> /health & /healthz wajib 503
             class _BrokenPool:
                 def connection(self, timeout: float = 5.0) -> Any:
                     raise RuntimeError("Neon connection lost")
 
             app.state.checkpointer_backend = "postgres"
             app.state.checkpointer = SimpleNamespace(conn=_BrokenPool())
-            bad_resp = await client.get("/healthz")
-            assert bad_resp.status_code == 503
-            bad_data = bad_resp.json()
-            assert bad_data["status"] == "degraded"
-            assert bad_data["checkpointer_backend"] == "postgres"
-            assert bad_data["checkpointer_ok"] is False
+            for path in ("/health", "/healthz"):
+                bad_resp = await client.get(path)
+                assert bad_resp.status_code == 503
+                bad_data = bad_resp.json()
+                assert bad_data["status"] == "degraded"
+                assert bad_data["checkpointer_backend"] == "postgres"
+                assert bad_data["checkpointer_ok"] is False
 
     async def test_healthz_caches_postgres_probe_within_ttl(self) -> None:
         from contextlib import asynccontextmanager
@@ -98,8 +105,8 @@ class TestCheckpointerSelectionAndHealthProbe:
 
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
-            for _ in range(5):
-                resp = await client.get("/healthz")
+            for path in ("/health", "/healthz", "/health", "/healthz", "/health"):
+                resp = await client.get(path)
                 assert resp.status_code == 200
                 assert resp.json()["checkpointer_ok"] is True
 
