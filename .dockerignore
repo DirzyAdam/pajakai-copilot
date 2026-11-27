@@ -1,0 +1,38 @@
+# Rahasia & Lingkungan Lokal
+.env
+.env.*
+.venv/
+
+# Git, CI, & Metadata
+.git/
+.gitignore
+.github/
+.vscode/
+.idea/
+
+# Python & Tooling Caches
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# Data Non-Runtime (hemat ~10+ MB dari image Docker)
+data/raw_pdfs/
+data/seed_csv/
+data/checkpoints.db
+data/checkpoints.db*
+data/faiss_index/query_embed_cache.json
+*.db-journal
+*.db-wal
+*.db-shm
+
+# Pengujian, Evaluasi, Skrip Offline, & Dokumentasi
+tests/
+evals/
+scripts/
+docs/
+TO_DO_LIST/
+README.md
+DECISIONS.md

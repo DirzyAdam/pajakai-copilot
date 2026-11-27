@@ -18,6 +18,7 @@ from src.config import PROJECT_ROOT, get_settings
 from src.graph.workflow import (
     build_pajak_graph,
     open_checkpointer,
+    resolve_checkpointer_backend,
     run_agent_turn,
     stream_agent_turn,
 )
@@ -41,6 +42,8 @@ class HealthResponse(BaseModel):
     klu_rows: int
     faiss_ok: bool
     graph_ready: bool
+    checkpointer_backend: str = "sqlite"
+    checkpointer_ok: bool = True
 
 
 class ChatRequest(BaseModel):
@@ -88,10 +91,15 @@ def create_app(
     @asynccontextmanager
     async def _lifespan(application: FastAPI) -> AsyncIterator[None]:
         if custom_graph is not None:
+            application.state.checkpointer = None
+            application.state.checkpointer_backend = "custom"
             application.state.pajak_graph = custom_graph
             yield
             return
+        backend = resolve_checkpointer_backend(settings=settings)
         async with open_checkpointer() as checkpointer:
+            application.state.checkpointer = checkpointer
+            application.state.checkpointer_backend = backend
             application.state.pajak_graph = build_pajak_graph(
                 checkpointer=checkpointer,
                 enable_reflection=True,
@@ -100,7 +108,7 @@ def create_app(
 
     app = FastAPI(
         title="PajakAI Copilot API",
-        version="0.4.0",
+        version="1.0.0",
         description=(
             "REST & SSE API untuk simulasi dan verifikasi PPh 21 Pegawai Tetap Indonesia "
             "(PP 58/2023, PMK 168/2023, & Insentif DTP 2026 PMK 105/2025) berbasis LangGraph."
@@ -138,7 +146,28 @@ def create_app(
         faiss_ok = (faiss_dir / "index.faiss").is_file() and (faiss_dir / "index.pkl").is_file()
         graph_ready = _get_graph() is not None
 
-        healthy = sqlite_ok and faiss_ok and graph_ready
+        default_backend = (
+            "custom"
+            if custom_graph is not None
+            else resolve_checkpointer_backend(settings=settings)
+        )
+        cp_backend = str(getattr(app.state, "checkpointer_backend", default_backend))
+        checkpointer_ok = True
+        if cp_backend == "postgres":
+            cp_obj = getattr(app.state, "checkpointer", None)
+            cp_pool = getattr(cp_obj, "conn", None)
+            if cp_pool is not None and hasattr(cp_pool, "connection"):
+                try:
+                    async with cp_pool.connection(timeout=5.0) as conn, conn.cursor() as cur:
+                        await cur.execute("SELECT 1;")
+                        row = await cur.fetchone()
+                        checkpointer_ok = bool(row and row[0] == 1)
+                except Exception:
+                    checkpointer_ok = False
+            else:
+                checkpointer_ok = False
+
+        healthy = sqlite_ok and faiss_ok and graph_ready and checkpointer_ok
         payload = HealthResponse(
             status="ok" if healthy else "degraded",
             app_env=settings.app_env,
@@ -147,6 +176,8 @@ def create_app(
             klu_rows=klu_rows,
             faiss_ok=faiss_ok,
             graph_ready=graph_ready,
+            checkpointer_backend=cp_backend,
+            checkpointer_ok=checkpointer_ok,
         )
         return JSONResponse(
             status_code=200 if healthy else 503,

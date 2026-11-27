@@ -23,7 +23,7 @@ data/checkpoints.db
 data/checkpoints.db*
 data/faiss_index/query_embed_cache.json
 
-# Dokumen Perencanaan Internal
+# Catatan Kerja Lokal
 TO_DO_LIST/
 
 # OS & Editor Artifacts

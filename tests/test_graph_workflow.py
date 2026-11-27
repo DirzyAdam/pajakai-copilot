@@ -1,4 +1,4 @@
-"""Unit & integration test LangGraph StateGraph, observability PII, & evaluator Lapis 1/3."""
+"""Unit & integration test LangGraph StateGraph, redaksi PII, & evaluator algoritmik."""
 
 from __future__ import annotations
 
@@ -30,48 +30,12 @@ from src.graph.workflow import (
     stream_agent_turn,
 )
 from src.schemas import ExtractedTaxParams, FXConversionResult, ReflectionAudit, RouterDecision
-
-
-class _FakeStructuredRunnable:
-    def __init__(self, responses: list[Any]) -> None:
-        self._responses = list(responses)
-        self.calls = 0
-
-    async def ainvoke(self, messages: Any, config: Any = None) -> Any:
-        idx = min(self.calls, len(self._responses) - 1)
-        self.calls += 1
-        item = self._responses[idx]
-        return item(messages) if callable(item) else item
-
-
-class _FakeChatModel:
-    """Mock ChatModel deterministik untuk menguji StateGraph penuh tanpa biaya LLM."""
-
-    def __init__(
-        self,
-        *,
-        text_responses: list[str] | None = None,
-        structured_map: dict[type, list[Any]] | None = None,
-    ) -> None:
-        self._text_responses = list(text_responses or ["Jawaban mock dengan PP 58/2023."])
-        self._text_calls = 0
-        self._structured_map = structured_map or {}
-        self._structured_runners: dict[type, _FakeStructuredRunnable] = {}
-
-    def with_structured_output(self, schema: type, **_: Any) -> _FakeStructuredRunnable:
-        if schema not in self._structured_runners:
-            self._structured_runners[schema] = _FakeStructuredRunnable(
-                self._structured_map.get(schema, [])
-            )
-        return self._structured_runners[schema]
-
-    async def ainvoke(self, messages: Any, config: Any = None) -> AIMessage:
-        idx = min(self._text_calls, len(self._text_responses) - 1)
-        self._text_calls += 1
-        return AIMessage(content=self._text_responses[idx])
+from tests.conftest import FakeChatModel
 
 
 class TestObservabilityPIIRedaction:
+    """Verifikasi redaksi otomatis PII Indonesia & API key tanpa merusak angka Rupiah."""
+
     def test_redacts_indonesian_pii_and_api_keys_without_corrupting_rupiah(self) -> None:
         raw = (
             "NPWP 12.345.678.9-012.345 NIK 3273011205950001 email budi@contoh.co.id "
@@ -102,6 +66,8 @@ class TestObservabilityPIIRedaction:
 
 
 class TestStateGuardrailsAndEvaluators:
+    """Pengujian reducer state, guardrail router pasca-LLM, & evaluator deterministik."""
+
     def test_resettable_list_reducer(self) -> None:
         assert resettable_list_reducer(["a"], ["b"]) == ["a", "b"]
         assert resettable_list_reducer(["a", "b"], [RESET_SENTINEL, "c"]) == ["c"]
@@ -186,7 +152,7 @@ class TestStateGuardrailsAndEvaluators:
         assert expected_fb_id in str(fast.fallbacks[0].model_name)
         assert expected_fb_id in str(strong.fallbacks[0].model_name)
 
-    def test_algorithmic_evaluators_layer1_and_layer3(self) -> None:
+    def test_algorithmic_and_trajectory_evaluators(self) -> None:
         out = {
             "answer": "PPh 21 Anda Rp 45.000 berdasarkan PP 58/2023 dan PMK 168/2023.",
             "intent": "tax_calculation",
@@ -219,8 +185,10 @@ class TestStateGuardrailsAndEvaluators:
 
 
 class TestLangGraphEndToEndMocked:
+    """Pengujian alur end-to-end StateGraph (injeksi, multi-turn, reflection, & streaming)."""
+
     async def test_sql_injection_short_circuits_without_calling_llm(self) -> None:
-        fake_llm = _FakeChatModel()
+        fake_llm = FakeChatModel()
         async with open_checkpointer(use_postgres=False, sqlite_path=":memory:") as cp:
             graph = build_pajak_graph(checkpointer=cp, enable_reflection=True)
             state = await run_agent_turn(
@@ -248,7 +216,7 @@ class TestLangGraphEndToEndMocked:
         audit_ok = ReflectionAudit(
             is_approved=True, math_consistent=True, citations_grounded=True, revision_feedback=None
         )
-        fake_llm = _FakeChatModel(
+        fake_llm = FakeChatModel(
             text_responses=[
                 "Estimasi PPh 21 bulanan Anda sebesar Rp 360.000 (TER Kategori B 3%, PP 58/2023)."
             ],
@@ -296,7 +264,7 @@ class TestLangGraphEndToEndMocked:
         )
         # Draf 1 sengaja salah angka (Rp 999.999) -> belt-and-suspenders reflector wajib tolak!
         # Draf 2 benar (Rp 127.500) -> approved!
-        fake_llm = _FakeChatModel(
+        fake_llm = FakeChatModel(
             text_responses=[
                 "Status LAYAK DTP 2026 sebesar Rp 999.999 (PMK 105/2025).",
                 "Status LAYAK DTP 2026 sebesar Rp 127.500 sesuai PMK 105/2025 & PP 58/2023.",
@@ -333,7 +301,7 @@ class TestLangGraphEndToEndMocked:
         audit_ok = ReflectionAudit(
             is_approved=True, math_consistent=True, citations_grounded=True, revision_feedback=None
         )
-        fake_llm = _FakeChatModel(
+        fake_llm = FakeChatModel(
             text_responses=[
                 "Gaji USD 1.500 = Rp 24.000.000; TER A 9% -> PPh 21 Rp 2.160.000 (PP 58/2023)."
             ],

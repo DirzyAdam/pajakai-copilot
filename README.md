@@ -6,15 +6,15 @@ Asisten AI *agentic* untuk simulasi dan verifikasi **PPh 21 Pegawai Tetap Indone
 
 ---
 
-## Status Pengembangan
+## Ringkasan Stack & Kapabilitas Produksi
 
-- [x] **Fase 0:** Persiapan Lingkungan (`uv` + Python 3.12), Tech Stack (Gemini + Groq), & Struktur Repositori Modular
-- [x] **Fase 1:** Kurasi Data Regulasi (PP 58/2023, PMK 168/2023, PMK 105/2025), *Hybrid RAG* (SQLite `sqlglot` + FAISS 305 chunk), & *Golden Dataset* LangSmith (`pajakai-golden-v1`, 45 kasus)
-- [x] **Fase 2:** Prompt Modular 7 Bagian (`prompts/*.md`), Skema Pydantic (`src/schemas.py`), Kalkulator Deterministik (`src/tools/calculators.py`), & Frankfurter FX Wrapper (`src/tools/fx_api.py`)
-- [x] **Fase 3:** Orkestrasi LangGraph (`StateGraph` + *Parallel Fan-Out* + *Hybrid Reflection* + *Checkpointer*) & Evaluasi 3 Lapis LangSmith (45 kasus × 3 eksperimen + 5 skenario *Multi-Turn*)
-- [x] **Fase 4:** Antarmuka Hybrid (FastAPI + Gradio 6.32 UI Fintech + Riwayat Chat Privat + MCP Server 4 Tools), Hardening Keamanan 4 Lapis, & CI/CD Quality Gate (`.github/workflows/eval_ci.yml`)
-- [ ] **Fase 5:** Containerization, Neon Postgres Checkpointer, & Cloud Deployment
-- [ ] **Fase 6:** Packaging Portofolio & Peluncuran
+| Lapisan | Teknologi & Implementasi |
+| :--- | :--- |
+| **Orkestrasi Agentic** | LangGraph `StateGraph` (*Router* + *Parallel Fan-Out* + *Code Delegation* `Decimal` + *Hybrid Reflection*) dengan *Hybrid Model Routing* (Google Gemini primary + Groq *cross-provider fallback*) |
+| **Hybrid RAG & Regulasi** | SQLite *read-only* 3 lapis `sqlglot` (`data/pajak.db`: 8 PTKP, 125 TER A/B/C, 5 Pasal 17, 133 KLU DTP 2026) + FAISS 305 *chunk* (`gemini-embedding-001` 768-dim) dengan *fallback* BM25 lokal offline (`< 3 ms`) |
+| **Antarmuka & Protokol** | FastAPI (`/healthz`, `/docs`, `/api/v1/chat` JSON/SSE) + Gradio 6.32 UI Fintech (*streaming v2*, KaTeX math, Riwayat Chat privat `gr.BrowserState`) + Remote MCP Server 4 *tools* (`/gradio_api/mcp/`) |
+| **Persistensi & Deployment** | `AsyncPostgresSaver` (Neon Free Postgres, `AsyncConnectionPool` tahan *auto-suspend*) / `AsyncSqliteSaver` (lokal), multi-stage non-root `Dockerfile`, `docker-compose.yml`, & runbook [Google Cloud Run](docs/DEPLOYMENT_CLOUD_RUN.md) |
+| **Evaluasi & CI/CD** | LangSmith (`pajakai-golden-v1`, 45 kasus × 3 eksperimen + 5 skenario *Multi-Turn*), redaksi PII/secret otomatis, serta GitHub Actions 2-Job Quality Gate ([eval_ci.yml](.github/workflows/eval_ci.yml)) |
 
 ---
 
@@ -45,7 +45,7 @@ flowchart LR
         MCP["Gradio MCP Server<br/>(/gradio_api/mcp/ · 4 Public Tools)"]
     end
 
-    subgraph Core["Mesin Orkestrasi & Hybrid RAG (Fase 1–3)"]
+    subgraph Core["Mesin Orkestrasi & Hybrid RAG"]
         GRAPH["LangGraph StateGraph<br/>(Router -> Parallel Fan-Out -> Code Delegation -> Reflection)"]
         SQL[("SQLite data/pajak.db<br/>(3-Layer sqlglot Read-Only)")]
         FAISS[("FAISS 305 Chunks +<br/>BM25 Offline Fallback")]
@@ -75,7 +75,7 @@ flowchart LR
 | **`v2-full-langgraph-reflection`** | **100,00%** | **96,14%** | **97,49%** | **100,00%** | **100,00%** | **100,00%** | **100,00%** | **30,91s** | **\$0,00093** |
 
 - **Simulasi Multi-Turn (`openevals.simulators` + `AsyncSqliteSaver`):** **`5/5 PASS (100%)`** (`mt-01` s.d. `mt-05`).
-- **CI/CD Quality Gate (`.github/workflows/eval_ci.yml`):** Job 1 (`ruff` + **111 unit/security/UI/API tests**, \$0 LLM) & Job 2 (LangSmith 13 kasus kritis) aktif otomatis pada *Pull Request* ke `main` dan `workflow_dispatch`.
+- **CI/CD Quality Gate (`.github/workflows/eval_ci.yml`):** Job 1 (`ruff` + **124 unit, security, API, deployment, & system-integrity tests**, \$0 LLM) & Job 2 (LangSmith 13 kasus kritis) aktif otomatis pada *Pull Request* ke `main` dan `workflow_dispatch`.
 
 ---
 
@@ -97,8 +97,14 @@ Copy-Item .env.example .env
 
 ### 4. Jalankan Server Hybrid (FastAPI + Gradio UI + MCP Server)
 ```powershell
+# Mode pengembangan lokal (SQLite checkpointer)
 uv run uvicorn src.ui.api_server:app --host 127.0.0.1 --port 8000
+
+# Atau jalankan dalam kontainer produksi penuh (Docker + Neon Postgres Checkpointer)
+uv run python scripts/migrate_postgres.py
+docker compose up --build
 ```
+*(Untuk deployment HTTPS publik ke Google Cloud Run, lihat panduan lengkap di [docs/DEPLOYMENT_CLOUD_RUN.md](docs/DEPLOYMENT_CLOUD_RUN.md)).*
 Endpoint lokal yang langsung tersedia:
 - **Gradio Agentic UI, Riwayat Chat & Kalkulator Cepat (\$0 LLM):** `http://127.0.0.1:8000/`
 - **Swagger OpenAPI Docs (`POST /api/v1/chat` JSON/SSE):** `http://127.0.0.1:8000/docs`
@@ -121,16 +127,13 @@ Saat server berjalan, hubungkan 4 *tool* perpajakan Indonesia (`hitung_pph21_ter
 
 ### 6. Verifikasi, Pengujian & Evaluasi
 ```powershell
-# Linter ketat & seluruh 111 unit, SQL security, rate-limiter, API, & MCP test (biaya LLM $0)
+# Linter ketat & seluruh 124 unit, SQL security, rate-limiter, API, MCP, deployment, & integrity test ($0 LLM)
 uv run ruff check src scripts evals tests
 uv run pytest -m "not langsmith" -v
 
-# Audit Exit Gate Fase 0 s.d. Fase 4 (termasuk live MCP client handshake)
-uv run python scripts/verify_fase0.py --check-live
-uv run python scripts/verify_fase1.py --check-live
-uv run python scripts/verify_fase2.py --check-live
-uv run python scripts/verify_fase3.py
-uv run python scripts/verify_fase4.py --check-live
+# Verifikasi kesiapan sistem terpadu (offline untuk CI, atau --check-live untuk seluruh integrasi eksternal)
+uv run python scripts/verify_system.py
+uv run python scripts/verify_system.py --check-live
 
 # Evaluasi CI Gate LangSmith (13 kasus kritis) atau eksperimen 45 kasus penuh
 uv run pytest tests/test_agent_evals.py -m langsmith -v -s
@@ -143,7 +146,7 @@ uv run python evals/run_experiment.py --experiment all --subset full --multiturn
 
 ```text
 pajakai-copilot/
-├── .github/workflows/eval_ci.yml   # CI/CD 2-Job: Lint + 110 Tests ($0) & LangSmith Eval Gate
+├── .github/workflows/eval_ci.yml   # CI/CD 2-Job: Lint + 124 Tests ($0) & LangSmith Eval Gate
 ├── data/
 │   ├── raw_pdfs/                   # 3 PDF resmi: PP 58/2023, PMK 168/2023, PMK 105/2025
 │   ├── seed_csv/                   # 4 CSV terkurasi (PTKP, 125 TER, Pasal 17, 133 KLU DTP)
@@ -159,9 +162,12 @@ pajakai-copilot/
 │   ├── graph/                      # state.py, nodes.py, workflow.py, observability.py (PII redaction)
 │   └── ui/                         # api_server.py, gradio_app.py, theme.py, chat_history.py, mcp_tools.py, rate_limiter.py
 ├── evals/                          # golden_dataset.json (45 kasus), seed_langsmith.py, evaluators.py, run_experiment.py
-├── tests/                          # test_calculators, test_sql_security, test_fx_api, test_graph_workflow, test_ui_and_security, test_agent_evals
-├── scripts/                        # extract_seed_csvs.py & verify_fase0..4.py
-├── DECISIONS.md                    # Architecture Decision Records (ADR-001 s.d. ADR-006)
+├── tests/                          # conftest, calculators, sql_security, fx_api, graph_workflow, ui_and_security, deployment_readiness, system_integrity, agent_evals
+├── scripts/                        # extract_seed_csvs.py, migrate_postgres.py, verify_system.py, & smoke_test_deployment.py
+├── docs/DEPLOYMENT_CLOUD_RUN.md    # Runbook deployment Google Cloud Run ($0 Free Tier)
+├── Dockerfile                      # Multi-stage non-root container (uv -> python:3.12-slim + libgomp1)
+├── docker-compose.yml              # Simulasi produksi lokal (APP_ENV=production + Neon Postgres)
+├── DECISIONS.md                    # Architecture Decision Records (ADR-001 s.d. ADR-007)
 └── pyproject.toml                  # Dependensi terkunci uv & aturan Ruff/Pytest
 ```
 
@@ -171,6 +177,6 @@ pajakai-copilot/
 
 - **Cakupan Subjek Pajak:** Saat ini difokuskan khusus untuk **PPh 21 Pegawai Tetap** (TER Bulanan PP 58/2023, Rekonsiliasi Desember PMK 168/2023, & Insentif DTP 2026 PMK 105/2025); belum mencakup Pegawai Tidak Tetap, Bukan Pegawai, PPN, PPh Badan, maupun integrasi langsung Coretax/e-Bupot DJP.
 - **Referensi Kurs Valas:** Konversi gaji valuta asing menggunakan kurs referensi harian ECB via Frankfurter API untuk simulasi cepat gratis; pemotongan pajak resmi di Indonesia mengacu pada **Kurs Pajak mingguan KMK** Kementerian Keuangan.
-- **Persistensi Checkpointer Lokal:** Pada pengembangan lokal (`APP_ENV=development`), memori percakapan *server-side* memakai `AsyncSqliteSaver` (`data/checkpoints.db`); migrasi ke **Neon Postgres (`AsyncPostgresSaver`)** dan *containerization* dijadwalkan pada **Fase 5**.
+- **Cold Start Serverless:** Pada konfigurasi \$0/bulan (`--min-instances=0` di Google Cloud Run & *auto-suspend* Neon Postgres), permintaan pertama setelah kontainer *idle* memerlukan jeda bangun awal beberapa detik.
 
 Lihat [DECISIONS.md](DECISIONS.md) untuk catatan lengkap keputusan arsitektur (*Architecture Decision Records*).

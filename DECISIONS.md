@@ -6,19 +6,19 @@ Dokumen ini mencatat keputusan arsitektur utama (*trade-off*, konteks, dan konse
 
 ## ADR-001: Manajemen Lingkungan dengan `uv` + Python 3.12 Terisolasi & Security Gate SQLite Checkpointer
 
-- **Status:** Diterima (Fase 0)
+- **Status:** Diterima
 - **Konteks:** Mesin pengembangan lokal menggunakan Python 3.14, sementara paket C-extension AI (`faiss-cpu`, `pymupdf`) serta ekosistem LangChain/Gradio membutuhkan Python 3.11/3.12 yang stabil dan konsisten dengan *container* produksi. Selain itu, paket `langgraph-checkpoint-sqlite < 3.0.1` memiliki kerentanan keamanan *CVE-2025-67644*.
 - **Keputusan:**
-  1. Menggunakan `uv` dengan `.python-version = 3.12` dan `requires-python = ">=3.12,<3.13"` di `pyproject.toml` sehingga lingkungan `.venv` terisolasi sepenuhnya dari Python global dan konsisten dengan *base image* `python:3.12-slim` di Fase 5.
-  2. Mengunci batas bawah `langgraph-checkpoint-sqlite>=3.0.1` dan `gradio[mcp]>=5.32.0` serta memverifikasinya secara otomatis melalui `scripts/verify_fase0.py`.
+  1. Menggunakan `uv` dengan `.python-version = 3.12` dan `requires-python = ">=3.12,<3.13"` di `pyproject.toml` sehingga lingkungan `.venv` terisolasi sepenuhnya dari Python global dan konsisten dengan *base image* produksi `python:3.12-slim`.
+  2. Mengunci batas bawah `langgraph-checkpoint-sqlite>=3.0.1` dan `gradio[mcp]>=5.32.0` serta memverifikasinya secara otomatis melalui `tests/test_system_integrity.py` dan `scripts/verify_system.py`.
 - **Konsekuensi:** *Lockfile* (`uv.lock`) menjamin reproduksibilitas lintas mesin dan Docker *build* yang jauh lebih cepat.
 
 ---
 
 ## ADR-002: Hybrid Model Routing (Google Gemini Primary + Groq Fallback) & API Embedding `gemini-embedding-001`
 
-- **Status:** Diterima & Diperbarui (Fase 0 $\to$ Fase 2 Audit Empiris)
-- **Konteks:** Proyek menargetkan biaya bootstrap \$0/bulan dengan ketahanan lintas penyedia (*cross-provider fallback*) via `.with_fallbacks()` dan *image* Docker yang ringan untuk kontainer *cloud* ber-RAM 512 MB–1 GB. Pada audit *live* Fase 2, terukur secara empiris bahwa kuota Free Tier Groq `openai/gpt-oss-120b` dibatasi ketat **`8.000 TPM`** (*tokens per minute*), sedangkan `google_genai:models/gemini-4-hydrogen` mampu menjalankan panggilan beruntun *structured output* tanpa 429 dan lulus 7/7 skenario audit.
+- **Status:** Diterima (Diperbarui berdasarkan hasil benchmark empiris)
+- **Konteks:** Proyek menargetkan biaya bootstrap \$0/bulan dengan ketahanan lintas penyedia (*cross-provider fallback*) via `.with_fallbacks()` dan *image* Docker yang ringan untuk kontainer *cloud* ber-RAM 512 MB–1 GB. Pada pengujian beban *live*, terukur secara empiris bahwa kuota Free Tier Groq `openai/gpt-oss-120b` dibatasi ketat **`8.000 TPM`** (*tokens per minute*), sedangkan `google_genai:models/gemini-4-hydrogen` mampu menjalankan panggilan beruntun *structured output* tanpa 429 dan lulus 7/7 skenario audit.
 - **Keputusan:**
   1. **Model Routing & Cross-Provider Fallback:**
      - **Model Utama (Tier Cepat & Tier Kuat):** `google_genai:models/gemini-4-hydrogen` (stabil untuk *structured output*, SQL generation, synthesis, & reflection tanpa membentur 8K TPM).
@@ -33,7 +33,7 @@ Dokumen ini mencatat keputusan arsitektur utama (*trade-off*, konteks, dan konse
 
 ## ADR-003: Hybrid RAG (FAISS + SQLite Read-Only `sqlglot`) & Kurasi Pemisahan Halaman Tabular
 
-- **Status:** Diterima (Fase 1)
+- **Status:** Diterima
 - **Konteks:** Korpus regulasi PPh 21 terdiri dari dua jenis data yang sangat berbeda: (1) teks normatif pasal, penjelasan, dan contoh kasus (PP 58/2023, PMK 168/2023, PMK 105/2025), serta (2) tabel angka presisi (125 lapisan TER A/B/C pada hlm 11–24 PP 58/2023 yang teks PDF-nya berasal dari OCR, serta 133 kode KLU pada 29 halaman Lampiran A PMK 105/2025). Memecah tabel angka ke dalam *chunk* vektor menyebabkan terpotongnya batas lapisan dan halusinasi angka.
 - **Keputusan:**
   1. **Structured RAG (`data/pajak.db` + `src/rag/sql_engine.py`):** Seluruh data tabular resmi (8 PTKP, 125 lapisan TER A/B/C tervalidasi terhadap teks terbilang & kontinuitas batas, 5 lapisan Pasal 17 UU HPP, dan 133 kode KLU PMK 105/2025) disimpan dalam SQLite dengan pertahanan 3 lapis: validasi AST `sqlglot` (hanya 1 `SELECT`, *allowlist* tabel/kolom/fungsi SQL, blokir `sqlite_master`/`PRAGMA`/`UNION`/`CROSS JOIN`/maks 2 tabel), koneksi URI `mode=ro` + `PRAGMA query_only = ON`, serta injeksi/pembatasan `LIMIT 50` + *progress handler timeout* 2 detik.
@@ -44,7 +44,7 @@ Dokumen ini mencatat keputusan arsitektur utama (*trade-off*, konteks, dan konse
 
 ## ADR-004: Code Delegation Python Berpresisi `Decimal` & Frankfurter FX API Wrapper
 
-- **Status:** Diterima (Fase 2)
+- **Status:** Diterima
 - **Konteks:** LLM secara inheren rentan terhadap kesalahan aritmetika persentase, batas lapisan inklusif (*off-by-one* di Rp 5.400.000 vs Rp 5.400.001), dan pembulatan PKP ribuan penuh. Sementara itu, pengguna penerima gaji valuta asing membutuhkan konversi kurs ke IDR secara cepat tanpa biaya langganan API berbayar.
 - **Keputusan:**
   1. **Code Delegation (`src/tools/calculators.py`):** 100% perhitungan PPh 21 (TER bulanan PP 58/2023, Rekonsiliasi Desember Pasal 17 UU HPP + PMK 168/2023, dan Evaluasi Kelayakan DTP 2026 PMK 105/2025) dipindahkan ke fungsi Python murni menggunakan `decimal.Decimal` untuk menghindari galat *floating-point* biner, dengan data tarif diambil deterministik dari `data/pajak.db`. LLM dilarang menghitung ulang dan hanya bertugas menarasikan output terstruktur.
@@ -56,7 +56,7 @@ Dokumen ini mencatat keputusan arsitektur utama (*trade-off*, konteks, dan konse
 
 ## ADR-005: Agentic Workflow Terdekomposisi (Router + Parallel Fan-Out + Code Delegation + Reflection) vs ReAct Otonom Murni
 
-- **Status:** Diterima (Fase 3)
+- **Status:** Diterima
 - **Konteks:** Dalam domain regulasi dan perhitungan pajak (PPh 21 Pegawai Tetap), kesalahan aritmetika sekecil Rp 1, penebakan asumsi `TK/0` secara diam-diam saat parameter kurang, maupun halusinasi pasal fiktif (mis. Pasal 99 PP 58/2023) tidak dapat ditoleransi (*Agency-Reliability Tradeoff*). Agen *ReAct* otonom murni atau *Naive RAG* yang menyerahkan alur kontrol dan aritmetika sepenuhnya kepada LLM memiliki variansi langkah (*trajectory*) tinggi dan rawan salah hitung persentase/lapisan progresif.
 - **Keputusan:**
   1. **Arsitektur `StateGraph` Terdekomposisi (`src/graph/workflow.py`, `src/graph/nodes.py`, `src/graph/state.py`):**
@@ -79,18 +79,32 @@ Dokumen ini mencatat keputusan arsitektur utama (*trade-off*, konteks, dan konse
 
 ## ADR-006: Antarmuka Hybrid FastAPI + Gradio 6.32 MCP Server, Keamanan Demo Publik 4 Lapis, Riwayat Chat Privat (`gr.BrowserState`), & 2-Job CI/CD Gate
 
-- **Status:** Diterima (Fase 4)
+- **Status:** Diterima
 - **Konteks:** Aplikasi perlu melayani tiga tipe konsumen sekaligus dari satu proses ASGI ringan yang ramah kontainer 512 MB–1 GB: (1) pengguna akhir & rekruter di browser web, (2) integrasi klien eksternal via REST/SSE OpenAPI (`/docs`) serta *health probe* (`/healthz`), dan (3) klien AI eksternal (**Claude Desktop / Cursor**) melalui protokol **MCP**. Sebagai demo publik di internet, aplikasi juga menghadapi risiko penyalahgunaan kuota LLM, kebocoran kunci API BYOK, potensi kebocoran riwayat percakapan antar pengunjung, serta regresi diam-diam saat kode diubah.
 - **Keputusan:**
   1. **Single-Process Hybrid Server (`src/ui/api_server.py`):** Memasang UI Gradio 6.32 ke root `/` di atas FastAPI via `gr.mount_gradio_app(..., mcp_server=True)` dengan *lifespan manager* tunggal untuk *checkpointer* dan `StateGraph`.
-  2. **Kebersihan Skema Remote MCP Server (`src/ui/mcp_tools.py` & `src/ui/gradio_app.py`):** Mengekspos tepat **4 public MCP tools** (`hitung_pph21_ter`, `hitung_rekonsiliasi_desember`, `cek_kelayakan_dtp_2026`, `cari_pasal_pph21`) melalui `gr.api(..., api_visibility="public")`, mengunci seluruh *callback* internal UI ke `api_visibility="private"`, dan menggunakan nilai awal statis (`""`, `{}`, `[]`) pada `gr.State`/`gr.BrowserState` agar Gradio 6.32 tidak membocorkan fungsi inisialisasi internal ke `/gradio_api/mcp/`.
+  2. **Kebersihan Skema & Fast Path Remote MCP Server (`src/ui/mcp_tools.py` & `src/ui/gradio_app.py`):** Mengekspos tepat **4 public MCP tools** (`hitung_pph21_ter`, `hitung_rekonsiliasi_desember`, `cek_kelayakan_dtp_2026`, `cari_pasal_pph21`) melalui `gr.api(..., api_visibility="public", queue=False)` sehingga berjalan lewat *in-process fast path* tanpa *HTTP loopback* ke `Host` eksternal (kebal terhadap *port-mapping* Docker & *reverse proxy* Cloud Run). Seluruh *callback* internal UI dikunci ke `api_visibility="private"` dengan nilai awal statis (`""`, `{}`, `[]`) pada `gr.State`/`gr.BrowserState`.
   3. **Riwayat Chat Privat Per-Browser (`src/ui/chat_history.py` + `gr.BrowserState`) vs Query Global Checkpointer:** Memilih `gr.BrowserState` (*localStorage* terisolasi per browser, maks 30 sesi, dengan redaksi otomatis NIK/NPWP/API key sebelum disimpan) yang menyimpan pasangan transkrip + `thread_id` LangGraph. Pendekatan ini mencegah pengunjung publik melihat percakapan pengunjung lain (isolasi privasi 100%) sambil tetap memungkinkan pelanjutan memori multi-turn LangGraph dengan 1 klik.
   4. **Hardening Keamanan 4 Lapis (`src/ui/rate_limiter.py`):** *Sliding-window IP rate limiter* (15 req/IP/jam kuota server demo; 60 req/IP/jam BYOK) dengan opsi `TRUST_PROXY_HEADERS=false` secara default agar tidak mudah di-spoof, `demo.queue(max_size=15, default_concurrency_limit=5)`, penyimpanan BYOK eksklusif di memori sesi tab `gr.State({})` (*zero-leak* ke disk/checkpoint/log), serta redaksi PII/secret melalui `safe_tracing_context()`.
-  5. **CI/CD Quality Gate 2-Job (`.github/workflows/eval_ci.yml`):** Memisahkan **Job 1** (`ruff` ketat + 110 unit/security/UI/API test tanpa `.env`, biaya LLM \$0) dari **Job 2** (`pytest -m langsmith` pada 13 kasus kritis `pajakai-golden-v1`), serta mengunci GitHub Actions pada runtime native **Node 24** (`actions/checkout@v6`, `astral-sh/setup-uv` pinned SHA `v10.4.0`).
+  5. **CI/CD Quality Gate 2-Job (`.github/workflows/eval_ci.yml`):** Memisahkan **Job 1** (`ruff` ketat + 124 unit, security, API, deployment, & system-integrity test tanpa `.env`, biaya LLM \$0) dari **Job 2** (`pytest -m langsmith` pada 13 kasus kritis `pajakai-golden-v1`), serta mengunci GitHub Actions pada runtime native **Node 24** (`actions/checkout@v6`, `astral-sh/setup-uv` pinned SHA `v10.4.0`).
 - **Konsekuensi:** Seluruh kanal (Web UI, REST/SSE API, & Remote MCP Server) berjalan harmonis dari satu *entrypoint* Uvicorn tanpa *build pipeline* frontend terpisah, terproteksi menyeluruh untuk demo publik, dan terjaga dari regresi kualitas lewat CI otomatis.
 
 ---
 
-## ADR-007 (Direncanakan untuk Fase 5)
+## ADR-007: Neon Free Postgres (`AsyncPostgresSaver`) vs Supabase Free / SQLite Lokal & Multi-Stage Non-Root Container di Google Cloud Run
 
-- **ADR-007 (Fase 5):** Neon Free Postgres vs Supabase Free / SQLite lokal untuk *checkpointer* produksi & containerization non-root.
+- **Status:** Diterima
+- **Konteks:** Kontainer *serverless* seperti **Google Cloud Run** bersifat *ephemeral* (*stateless*): berkas lokal `data/checkpoints.db` hilang setiap kali kontainer *scale-to-zero*, *restart*, atau *redeploy*. Di sisi lain, proyek menargetkan biaya \$0/bulan dengan persistensi *multi-turn* yang andal tanpa mengorbankan kecepatan *cold start* maupun keamanan kontainer.
+- **Keputusan:**
+  1. **Checkpointer Produksi — Neon Free Postgres (`AsyncPostgresSaver` + `AsyncConnectionPool`) vs Supabase Free / SQLite:**
+     - Memilih **Neon Free Postgres** (`ap-southeast-1` Singapura) dibanding *Supabase Free* (yang menghentikan proyek secara permanen/manual-resume setelah 7 hari inaktif) maupun SQLite lokal (hilang saat kontainer *ephemeral* mati).
+     - Memisahkan dua *connection string*: **`DATABASE_DIRECT_URL`** (non-pooled) khusus skrip migrasi DDL satu kali (`scripts/migrate_postgres.py`), dan **`DATABASE_URL`** (*pooled* PgBouncer) untuk runtime aplikasi.
+     - Mengonfigurasi `AsyncConnectionPool(min_size=1, max_size=5, open=False, max_idle=240.0, check=AsyncConnectionPool.check_connection, kwargs={"autocommit": True, "prepare_threshold": 0})` agar tahan terhadap *auto-suspend* 5 menit (scale-to-zero) Neon sekaligus kompatibel dengan *transaction pooling* PgBouncer.
+     - Menggunakan `resolve_checkpointer_backend()` agar lokal (`APP_ENV=development`) dan CI tetap memakai `AsyncSqliteSaver` secara instan tanpa bergantung pada jaringan database, sedangkan produksi (`APP_ENV=production` + `DATABASE_URL`) otomatis beralih ke `AsyncPostgresSaver` dan dipantau aktif lewat `GET /healthz`.
+  2. **Containerization Multi-Stage Non-Root (`Dockerfile`, `.dockerignore`, `docker-compose.yml`):**
+     - Memisahkan tahap *builder* (`ghcr.io/astral-sh/uv:python3.12-bookworm-slim` + `uv sync --frozen --no-dev`) dari tahap *runtime* (`python:3.12-slim-bookworm` + `libgomp1` untuk `faiss-cpu`), berjalan sebagai pengguna non-root `appuser` (UID `1000`).
+     - Membundel hanya korpus runtime statis ~1,3 MB (`data/pajak.db` 92 KB + `data/faiss_index/` 1,2 MB) ke dalam *image* agar pencarian sub-milidetik tanpa biaya *vector DB* terpisah, sambil mengecualikan PDF mentah 8,6 MB, tes, dan rahasia lewat `.dockerignore`.
+     - Menjalankan `exec uvicorn ... --port ${PORT:-8000} --proxy-headers --forwarded-allow-ips='*'` dengan `TRUST_PROXY_HEADERS=true` agar PID 1 menangani `SIGTERM` dengan *graceful shutdown* pool Neon, patuh terhadap `$PORT` dinamis Cloud Run, dan membaca IP pengunjung asli di belakang HTTPS *load balancer*.
+  3. **Hosting Target — Google Cloud Run (`asia-southeast1` / `--min-instances=0`, `--max-instances=2`, `--memory=1Gi`, `--session-affinity`):**
+     - Co-located di Singapura dengan Neon Postgres (`ap-southeast-1`) untuk latensi database minimal, *scale-to-zero* hemat biaya, HTTPS otomatis, dan proteksi tagihan melalui *Budget Alert* \$1/bulan.
+- **Konsekuensi:** Memori percakapan *multi-turn* bertahan 100% melintasi *container restart* dan *redeploy*, *image* Docker tetap ramping dan aman (*non-root*), serta aplikasi siap melayani trafik publik HTTPS pada \$0/bulan.

@@ -1,6 +1,6 @@
 [project]
 name = "pajakai-copilot"
-version = "0.4.0"
+version = "1.0.0"
 description = "Agentic AI Assistant untuk simulasi dan verifikasi PPh 21 Indonesia (PP 58/2023, PMK 168/2023, PMK 105/2025)"
 readme = "README.md"
 requires-python = ">=3.12,<3.13"

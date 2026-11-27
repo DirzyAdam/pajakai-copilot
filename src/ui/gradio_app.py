@@ -1341,14 +1341,21 @@ def create_gradio_blocks(
                 api_visibility="private",
             )
 
-        # Ekspos TEPAT 4 fungsi pajak Indonesia sebagai Public MCP Server Tools
+        # Ekspos TEPAT 4 fungsi pajak Indonesia sebagai Public MCP Server Tools.
+        # queue=False mengaktifkan in-process fast path Gradio MCP (tanpa HTTP loopback ke
+        # root_url eksternal) sehingga kebal terhadap port-mapping Docker & proxy Cloud Run.
         for mcp_fn in (
             hitung_pph21_ter,
             hitung_rekonsiliasi_desember,
             cek_kelayakan_dtp_2026,
             cari_pasal_pph21,
         ):
-            gr.api(mcp_fn, api_name=mcp_fn.__name__, api_visibility="public")
+            gr.api(
+                mcp_fn,
+                api_name=mcp_fn.__name__,
+                api_visibility="public",
+                queue=False,
+            )
 
     if enable_queue:
         demo.queue(

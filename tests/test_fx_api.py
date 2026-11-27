@@ -14,6 +14,8 @@ def _reset_cache() -> None:
 
 
 class TestFXAPISuccessAndCache:
+    """Pengujian konversi valas Frankfurter API, passthrough IDR, & TTL cache 6 jam."""
+
     async def test_usd_conversion_and_6h_ttl_cache_hit(self) -> None:
         call_count = 0
 
@@ -88,6 +90,8 @@ class TestFXAPISuccessAndCache:
 
 
 class TestFXAPIRetryAndGracefulDegradation:
+    """Pengujian retry transient 5xx/429, fail-fast 404, timeout, & degradasi anggun."""
+
     async def test_retries_transient_500_and_succeeds(self) -> None:
         attempts = 0
 

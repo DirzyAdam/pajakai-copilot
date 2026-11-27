@@ -19,6 +19,8 @@ from src.rag.sql_engine import (
 
 
 class TestValidQueriesAndOfficialData:
+    """Verifikasi kueri SELECT sah serta keakuratan 4 tabel regulasi di data/pajak.db."""
+
     def test_ptkp_reference_counts_and_categories(self) -> None:
         res = execute_safe_sql("SELECT * FROM ptkp_reference")
         assert res["row_count"] == 8
@@ -98,6 +100,8 @@ class TestValidQueriesAndOfficialData:
 
 
 class TestSQLInjectionBlocking:
+    """Pengujian penolakan 37 vektor SQL injection, DDL/DML, fungsi sistem, & CROSS JOIN."""
+
     @pytest.mark.parametrize(
         "malicious_sql",
         [
@@ -150,6 +154,8 @@ class TestSQLInjectionBlocking:
 
 
 class TestAntiDoSAndReadOnlyLayer:
+    """Verifikasi injeksi LIMIT 50 otomatis dan pemblokiran penulisan di level driver SQLite."""
+
     def test_limit_50_auto_injected_and_capped(self) -> None:
         rewritten_no_limit = validate_and_rewrite_sql("SELECT * FROM ter_rates")
         assert "LIMIT 50" in rewritten_no_limit.upper()

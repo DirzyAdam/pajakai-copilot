@@ -114,7 +114,7 @@ class Settings(BaseSettings):
         alias="LOCAL_CHECKPOINT_DB_PATH",
     )
 
-    # UI, Queue & Public Demo Rate Limiting (Fase 4)
+    # UI, Queue, & Public Demo Rate Limiting
     rate_limit_per_ip_per_hour: int = Field(
         default=15,
         ge=1,

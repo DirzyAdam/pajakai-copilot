@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from langchain_core.messages import HumanMessage
 from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
@@ -13,7 +13,7 @@ from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import RetryPolicy
 
-from src.config import PROJECT_ROOT, get_settings
+from src.config import PROJECT_ROOT, Settings, get_settings
 from src.graph.nodes import (
     clarify_node,
     code_delegation_node,
@@ -142,28 +142,43 @@ def build_pajak_graph(
     return builder.compile(checkpointer=checkpointer)
 
 
+def resolve_checkpointer_backend(
+    *,
+    use_postgres: bool | None = None,
+    settings: Settings | None = None,
+) -> Literal["postgres", "sqlite"]:
+    """Tentukan backend checkpointer aktif ('postgres' di produksi + DATABASE_URL, else sqlite)."""
+    cfg = settings or get_settings()
+    db_url = cfg.database_url.get_secret_value().strip() if cfg.database_url else ""
+    if use_postgres is False:
+        return "sqlite"
+    if use_postgres is True:
+        return "postgres" if db_url else "sqlite"
+    return "postgres" if (cfg.app_env == "production" and bool(db_url)) else "sqlite"
+
+
 @asynccontextmanager
 async def open_checkpointer(
     *,
     use_postgres: bool | None = None,
     sqlite_path: str | Path | None = None,
 ) -> AsyncIterator[Any]:
-    """Buka AsyncPostgresSaver (jika DATABASE_URL aktif & diminta) atau AsyncSqliteSaver lokal."""
+    """Buka AsyncPostgresSaver tahan scale-to-zero Neon atau AsyncSqliteSaver lokal."""
     settings = get_settings()
-    db_url = settings.database_url.get_secret_value() if settings.database_url else ""
-    should_use_pg = (
-        use_postgres
-        if use_postgres is not None
-        else (settings.app_env == "production" and bool(db_url))
-    )
+    backend = resolve_checkpointer_backend(use_postgres=use_postgres, settings=settings)
+    db_url = settings.database_url.get_secret_value().strip() if settings.database_url else ""
 
-    if should_use_pg and db_url:
+    if backend == "postgres" and db_url:
         from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
         from psycopg_pool import AsyncConnectionPool
 
         async with AsyncConnectionPool(
             conninfo=db_url,
+            min_size=1,
             max_size=5,
+            open=False,
+            max_idle=240.0,
+            check=AsyncConnectionPool.check_connection,
             kwargs={"autocommit": True, "prepare_threshold": 0},
         ) as pool:
             yield AsyncPostgresSaver(pool, serde=_build_checkpoint_serde())

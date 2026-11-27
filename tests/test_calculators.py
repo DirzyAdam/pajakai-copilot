@@ -26,6 +26,8 @@ GOLDEN_PATH = Path(__file__).resolve().parent.parent / "evals" / "golden_dataset
 
 
 class TestTERMonthlyCalculator:
+    """Pengujian kalkulator PPh 21 bulanan TER (PP 58/2023) & validasi batas ekstrem."""
+
     @pytest.mark.parametrize(
         ("bruto", "ptkp", "thr", "exp_kat", "exp_rate", "exp_pph"),
         [
@@ -80,6 +82,8 @@ class TestTERMonthlyCalculator:
 
 
 class TestDecemberReconciliationCalculator:
+    """Pengujian rekonsiliasi PPh 21 Desember (PMK 168/2023 & tarif Pasal 17 UU HPP)."""
+
     def test_kurang_bayar_and_cap_biaya_jabatan(self) -> None:
         res = calculate_pph21_december_reconciliation(
             bruto_tahunan=120_000_000,
@@ -151,6 +155,8 @@ class TestDecemberReconciliationCalculator:
 
 
 class TestDTP2026EligibilityCalculator:
+    """Pengujian kelayakan insentif PPh 21 DTP 2026 (PMK 105/2025) & contoh Lampiran B."""
+
     def test_eligible_at_exact_10m_boundary(self) -> None:
         res = evaluate_dtp_2026_eligibility(10_000_000, "TK/0", "13111")
         assert res.klu_ditemukan is True
@@ -205,6 +211,8 @@ class TestDTP2026EligibilityCalculator:
 
 
 class TestGoldenDatasetExactSynchronization:
+    """Verifikasi silang selisih Rp 0 antara 20 kasus numerik Golden Dataset dan kalkulator."""
+
     def test_all_20_numeric_golden_cases_match_calculators_zero_diff(self) -> None:
         cases = json.loads(GOLDEN_PATH.read_text(encoding="utf-8"))
         checked = 0
@@ -247,6 +255,8 @@ class TestGoldenDatasetExactSynchronization:
 
 
 class TestSchemasAndModularPrompts:
+    """Pengujian sanitasi input Pydantic, JSON Schema, & kelengkapan 7 bagian prompt."""
+
     def test_tax_user_input_validation_and_sanitization(self) -> None:
         clean = TaxUserInput(message="  Hitung   PPh 21 \x00\x07\n\t gaji  10 juta  ")
         assert clean.message == "Hitung PPh 21 gaji 10 juta"

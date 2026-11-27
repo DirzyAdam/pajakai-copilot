@@ -1,4 +1,4 @@
-"""Unit & integration test Fase 4: Rate Limiter, BYOK Zero-Leak, MCP Tools, FastAPI, & Gradio."""
+"""Unit & integration test lapisan antarmuka, keamanan demo publik, MCP Tools, dan FastAPI."""
 
 from __future__ import annotations
 
@@ -8,7 +8,6 @@ from unittest.mock import patch
 
 import gradio as gr
 import httpx
-from langchain_core.messages import AIMessage
 
 from src.graph.observability import anonymize_payload
 from src.graph.workflow import build_pajak_graph, open_checkpointer, run_agent_turn
@@ -59,32 +58,12 @@ from src.ui.theme import (
     build_pajakai_theme,
     format_markdown_for_ui,
 )
-
-
-class _FakeStructured:
-    def __init__(self, item: Any) -> None:
-        self._item = item
-
-    async def ainvoke(self, messages: Any, config: Any = None) -> Any:
-        return self._item
-
-
-class _FakeLLM:
-    def __init__(self, answer: str, decision: RouterDecision, audit: ReflectionAudit) -> None:
-        self._answer = answer
-        self._decision = decision
-        self._audit = audit
-
-    def with_structured_output(self, schema: type, **_: Any) -> _FakeStructured:
-        if schema is RouterDecision:
-            return _FakeStructured(self._decision)
-        return _FakeStructured(self._audit)
-
-    async def ainvoke(self, messages: Any, config: Any = None) -> AIMessage:
-        return AIMessage(content=self._answer)
+from tests.conftest import FakeChatModel
 
 
 class TestSlidingWindowRateLimiterAndIPExtraction:
+    """Pengujian sliding-window IP rate limiter & ekstraksi IP aman di balik reverse proxy."""
+
     def test_blocks_16th_request_isolates_ips_and_resets_after_window(self) -> None:
         now_box = [1000.0]
         limiter = SlidingWindowRateLimiter(window_seconds=3600, clock=lambda: now_box[0])
@@ -123,6 +102,8 @@ class TestSlidingWindowRateLimiterAndIPExtraction:
 
 
 class TestBYOKZeroLeakGuarantee:
+    """Verifikasi isolasi BYOK: kunci API tidak pernah bocor ke UI, checkpoint, atau trace."""
+
     def test_byok_session_helpers_never_echo_secrets(self) -> None:
         fake_g = "AIzaSyDummySecretValueForUnitTest999"
         fake_q = "gsk_DummySecretGroqValueForUnitTest999"
@@ -155,10 +136,11 @@ class TestBYOKZeroLeakGuarantee:
             citations_grounded=True,
             revision_feedback=None,
         )
-        fake_llm = _FakeLLM(
-            "Estimasi PPh 21 Anda Rp 45.000 sesuai PP 58/2023 dan PMK 168/2023.",
-            decision,
-            audit,
+        fake_llm = FakeChatModel(
+            text_responses=[
+                "Estimasi PPh 21 Anda Rp 45.000 sesuai PP 58/2023 dan PMK 168/2023.",
+            ],
+            structured_map={RouterDecision: [decision], ReflectionAudit: [audit]},
         )
         mock_docs = [{"citation": "[PP 58/2023 | Pasal 2 | hlm. 4]", "content": "TER A"}]
 
@@ -190,6 +172,8 @@ class TestBYOKZeroLeakGuarantee:
 
 
 class TestMCPToolsAndQuickCalculators:
+    """Pengujian 4 public MCP tools, Kalkulator Cepat, Slip Pajak, Riwayat Chat, & KaTeX."""
+
     def test_four_mcp_tools_accuracy_and_validation_errors(self) -> None:
         ter = hitung_pph21_ter(10_000_000, "TK/0")
         assert ter["status"] == "ok"
@@ -439,6 +423,8 @@ class TestMCPToolsAndQuickCalculators:
 
 
 class TestFastAPIHybridEndpoints:
+    """Pengujian endpoint FastAPI /healthz, POST /api/v1/chat (JSON & SSE), & limit HTTP 429."""
+
     async def test_healthz_chat_json_sse_and_429_rate_limit(self) -> None:
         class _StubGraph:
             async def ainvoke(self, inputs: dict[str, Any], config: Any = None) -> dict[str, Any]:

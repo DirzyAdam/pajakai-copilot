@@ -1,0 +1,17 @@
+services:
+  pajakai-copilot:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: pajakai-copilot:1.0.0
+    container_name: pajakai-copilot
+    ports:
+      - "${PORT:-8000}:8000"
+    env_file:
+      - .env
+    environment:
+      APP_ENV: production
+      TRUST_PROXY_HEADERS: "true"
+      PORT: "8000"
+    mem_limit: 1g
+    restart: unless-stopped
