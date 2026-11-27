@@ -37,6 +37,7 @@ from src.ui.rate_limiter import (
 )
 from src.ui.theme import (
     CHAT_WELCOME_PLACEHOLDER_HTML,
+    CHATBOT_LATEX_DELIMITERS,
     CUSTOM_CSS,
     DISCLAIMER_STRIP_HTML,
     HERO_HEADER_HTML,
@@ -44,6 +45,7 @@ from src.ui.theme import (
     NODE_DISPLAY_META,
     PTKP_DROPDOWN_CHOICES,
     format_idr,
+    format_markdown_for_ui,
     format_node_label,
     render_december_slip_html,
     render_dtp_slip_html,
@@ -308,6 +310,9 @@ def _select_history_session(
             "**Sesi Aktif:** Sesi baru",
         )
     restored = deserialize_chat_messages(sess.get("messages", []))
+    for msg in restored:
+        if msg.role == "assistant" and not msg.metadata and isinstance(msg.content, str):
+            msg.content = format_markdown_for_ui(msg.content)
     tid = str(sess["thread_id"])
     title = str(sess.get("title") or "Percakapan PPh 21")
     return (
@@ -724,9 +729,12 @@ def create_gradio_blocks(
                 "duration": elapsed,
             },
         )
+        rendered_answer = format_markdown_for_ui(
+            final_answer or "Maaf, tidak ada respons yang dihasilkan."
+        )
         answer_bubble = gr.ChatMessage(
             role="assistant",
-            content=final_answer or "Maaf, tidak ada respons yang dihasilkan.",
+            content=rendered_answer,
         )
         final_history = [*base_history, user_bubble, done_step, answer_bubble]
         updated_sessions = upsert_session(
@@ -857,6 +865,9 @@ def create_gradio_blocks(
                     max_height=760,
                     autoscroll=True,
                     group_consecutive_messages=True,
+                    render_markdown=True,
+                    line_breaks=True,
+                    latex_delimiters=CHATBOT_LATEX_DELIMITERS,
                     buttons=["copy", "copy_all"],
                     placeholder=CHAT_WELCOME_PLACEHOLDER_HTML,
                     examples=CHAT_STARTER_EXAMPLES,

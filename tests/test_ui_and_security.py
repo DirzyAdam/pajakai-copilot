@@ -53,7 +53,12 @@ from src.ui.rate_limiter import (
     build_api_key_overrides,
     extract_client_ip,
 )
-from src.ui.theme import PTKP_DROPDOWN_CHOICES, build_pajakai_theme
+from src.ui.theme import (
+    CHATBOT_LATEX_DELIMITERS,
+    PTKP_DROPDOWN_CHOICES,
+    build_pajakai_theme,
+    format_markdown_for_ui,
+)
 
 
 class _FakeStructured:
@@ -404,6 +409,33 @@ class TestMCPToolsAndQuickCalculators:
         for key in ("is_eligible_dtp", "pph21_ditanggung_pemerintah", "take_home_pay_bersih"):
             assert key in dtp
             assert key in dtp_doc
+
+    def test_markdown_and_latex_math_formatting_preserves_currency_and_code(self) -> None:
+        # 1. Konfigurasi delimiter KaTeX mendukung $$, \[...\], \(...\), dan $...$
+        delims = {(d["left"], d["right"], d["display"]) for d in CHATBOT_LATEX_DELIMITERS}
+        assert ("$$", "$$", True) in delims
+        assert (r"\[", r"\]", True) in delims
+        assert (r"\(", r"\)", False) in delims
+        assert ("$", "$", False) in delims
+
+        # 2. Display math multiline dirapatkan agar tidak rusak oleh line_breaks=True
+        raw = (
+            "Rincian perhitungan:\n"
+            "\\[\n\\text{PPh 21} = 10.000.000 \\times 2\\% = 200.000\n\\]\n"
+            "Batas DTP $\\le \\text{Rp } 10.000.000$ dan gaji $1,500 bonus $500 "
+            "serta kode `$100 * 2`."
+        )
+        formatted = format_markdown_for_ui(raw)
+        assert r"$$\text{PPh 21} = 10.000.000 \times 2\% = 200.000$$" in formatted
+        assert r"$\le \text{Rp } 10.000.000$" in formatted
+        # Simbol mata uang dolar di luar rumus aman di-escape agar tidak dibajak KaTeX
+        assert r"\$1,500 bonus \$500" in formatted
+        # Inline code tetap utuh tidak disentuh
+        assert "`$100 * 2`" in formatted
+
+        # 3. Satu simbol mata uang dolar diikuti rumus LaTeX pada baris yang sama tetap akurat
+        mixed = format_markdown_for_ui(r"Gaji $1,500 dengan rumus $10 \times 2 = 20$.")
+        assert mixed == r"Gaji \$1,500 dengan rumus $10 \times 2 = 20$."
 
 
 class TestFastAPIHybridEndpoints:

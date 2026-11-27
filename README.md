@@ -75,7 +75,7 @@ flowchart LR
 | **`v2-full-langgraph-reflection`** | **100,00%** | **96,14%** | **97,49%** | **100,00%** | **100,00%** | **100,00%** | **100,00%** | **30,91s** | **\$0,00093** |
 
 - **Simulasi Multi-Turn (`openevals.simulators` + `AsyncSqliteSaver`):** **`5/5 PASS (100%)`** (`mt-01` s.d. `mt-05`).
-- **CI/CD Quality Gate (`.github/workflows/eval_ci.yml`):** Job 1 (`ruff` + **110 unit/security/UI/API tests**, \$0 LLM) & Job 2 (LangSmith 13 kasus kritis) aktif otomatis pada *Pull Request* ke `main` dan `workflow_dispatch`.
+- **CI/CD Quality Gate (`.github/workflows/eval_ci.yml`):** Job 1 (`ruff` + **111 unit/security/UI/API tests**, \$0 LLM) & Job 2 (LangSmith 13 kasus kritis) aktif otomatis pada *Pull Request* ke `main` dan `workflow_dispatch`.
 
 ---
 
@@ -121,7 +121,7 @@ Saat server berjalan, hubungkan 4 *tool* perpajakan Indonesia (`hitung_pph21_ter
 
 ### 6. Verifikasi, Pengujian & Evaluasi
 ```powershell
-# Linter ketat & seluruh 110 unit, SQL security, rate-limiter, API, & MCP test (biaya LLM $0)
+# Linter ketat & seluruh 111 unit, SQL security, rate-limiter, API, & MCP test (biaya LLM $0)
 uv run ruff check src scripts evals tests
 uv run pytest -m "not langsmith" -v
 

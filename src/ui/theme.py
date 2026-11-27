@@ -3,9 +3,17 @@
 from __future__ import annotations
 
 import html
+import re
 from typing import Any
 
 import gradio as gr
+
+CHATBOT_LATEX_DELIMITERS: list[dict[str, str | bool]] = [
+    {"left": "$$", "right": "$$", "display": True},
+    {"left": r"\[", "right": r"\]", "display": True},
+    {"left": r"\(", "right": r"\)", "display": False},
+    {"left": "$", "right": "$", "display": False},
+]
 
 PTKP_DROPDOWN_CHOICES: list[tuple[str, str]] = [
     ("TK/0 — Lajang, 0 Tanggungan (TER A · PTKP Rp 54 jt)", "TK/0"),
@@ -315,6 +323,141 @@ CUSTOM_CSS = """
     border-color: #10b981 !important;
     transform: translateY(-1px);
     box-shadow: 0 4px 12px rgba(16, 185, 129, 0.12) !important;
+}
+
+/* === Tipografi Editorial Markdown & Persamaan Matematika (KaTeX) === */
+.pajakai-chatbot .prose,
+.pajakai-chatbot .md {
+    font-size: 0.94rem !important;
+    line-height: 1.68 !important;
+    color: var(--body-text-color) !important;
+}
+.pajakai-chatbot .prose h1,
+.pajakai-chatbot .prose h2,
+.pajakai-chatbot .prose h3,
+.pajakai-chatbot .md h1,
+.pajakai-chatbot .md h2,
+.pajakai-chatbot .md h3 {
+    font-weight: 700 !important;
+    letter-spacing: -0.015em !important;
+    margin: 0.95em 0 0.45em !important;
+    color: var(--body-text-color) !important;
+}
+.pajakai-chatbot .prose h2,
+.pajakai-chatbot .prose h3,
+.pajakai-chatbot .md h2,
+.pajakai-chatbot .md h3 {
+    padding-bottom: 0.25em;
+    border-bottom: 1px solid var(--border-color-primary);
+}
+.pajakai-chatbot .prose ul,
+.pajakai-chatbot .prose ol,
+.pajakai-chatbot .md ul,
+.pajakai-chatbot .md ol {
+    margin: 0.5em 0 0.75em !important;
+    padding-left: 1.35em !important;
+}
+.pajakai-chatbot .prose li,
+.pajakai-chatbot .md li {
+    margin-bottom: 0.28em !important;
+}
+.pajakai-chatbot .prose table,
+.pajakai-chatbot .md table {
+    width: 100% !important;
+    border-collapse: separate !important;
+    border-spacing: 0 !important;
+    margin: 0.85em 0 !important;
+    border: 1px solid var(--border-color-primary) !important;
+    border-radius: 10px !important;
+    overflow: hidden !important;
+    font-size: 0.86rem !important;
+    font-variant-numeric: tabular-nums !important;
+}
+.pajakai-chatbot .prose th,
+.pajakai-chatbot .md th {
+    background: var(--background-fill-secondary) !important;
+    font-weight: 700 !important;
+    text-align: left !important;
+    padding: 8px 12px !important;
+    border-bottom: 1px solid var(--border-color-primary) !important;
+}
+.pajakai-chatbot .prose td,
+.pajakai-chatbot .md td {
+    padding: 8px 12px !important;
+    border-bottom: 1px solid var(--border-color-primary) !important;
+}
+.pajakai-chatbot .prose tr:last-child td,
+.pajakai-chatbot .md tr:last-child td {
+    border-bottom: none !important;
+}
+.pajakai-chatbot .prose blockquote,
+.pajakai-chatbot .md blockquote {
+    margin: 0.8em 0 !important;
+    padding: 10px 14px !important;
+    border-left: 3px solid #10b981 !important;
+    background: rgba(16, 185, 129, 0.07) !important;
+    border-radius: 0 10px 10px 0 !important;
+    color: var(--body-text-color) !important;
+}
+.pajakai-chatbot .prose code,
+.pajakai-chatbot .md code {
+    font-family: var(--font-mono) !important;
+    font-size: 0.84em !important;
+    padding: 2px 6px !important;
+    border-radius: 6px !important;
+    background: var(--background-fill-secondary) !important;
+    border: 1px solid var(--border-color-primary) !important;
+}
+.pajakai-chatbot .prose pre,
+.pajakai-chatbot .md pre {
+    padding: 12px 14px !important;
+    border-radius: 12px !important;
+    background: var(--background-fill-secondary) !important;
+    border: 1px solid var(--border-color-primary) !important;
+    overflow-x: auto !important;
+}
+.pajakai-chatbot .prose pre code,
+.pajakai-chatbot .md pre code {
+    padding: 0 !important;
+    border: none !important;
+    background: transparent !important;
+}
+.pajakai-chatbot .katex-display {
+    margin: 0.85em 0 !important;
+    padding: 12px 16px !important;
+    border-radius: 12px !important;
+    background: var(--background-fill-secondary) !important;
+    border: 1px solid var(--border-color-primary) !important;
+    overflow-x: auto !important;
+    overflow-y: hidden !important;
+}
+.pajakai-chatbot .katex {
+    font-size: 1.03em !important;
+}
+
+/* === Kotak Rumus Matematis pada Kartu Slip Pajak === */
+.pajakai-formula-box {
+    margin: 12px 0 14px;
+    padding: 10px 14px;
+    border-radius: 10px;
+    background: var(--background-fill-secondary);
+    border: 1px solid var(--border-color-primary);
+    border-left: 3px solid #10b981;
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    font-size: 0.80rem;
+    line-height: 1.55;
+    color: var(--body-text-color);
+    overflow-x: auto;
+}
+.pajakai-formula-lbl {
+    font-family: var(--font);
+    font-size: 0.69rem;
+    font-weight: 700;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--body-text-color-subdued);
+    margin-bottom: 3px;
 }
 
 /* === Unified Pill Composer === */
@@ -738,6 +881,85 @@ def build_pajakai_theme() -> gr.themes.Base:
     )
 
 
+_CODE_SPLIT_RE = re.compile(r"(```[\s\S]*?```|`[^`\n]+`)")
+_DISPLAY_DOLLAR_RE = re.compile(r"\$\$([\s\S]+?)\$\$")
+_DISPLAY_BRACKET_RE = re.compile(r"\\\[([\s\S]+?)\\\]")
+_INLINE_PAREN_RE = re.compile(r"\\\(([\s\S]+?)\\\)")
+_INLINE_LATEX_DOLLAR_RE = re.compile(r"(?<!\\)\$(?!\$)([^$\n]*\\[a-zA-Z]+[^$\n]*)(?<!\\)\$(?!\$)")
+_INLINE_DOLLAR_RE = re.compile(r"(?<!\\)\$(?!\$)([^\n$]+?)(?<!\\)\$(?!\$)")
+_MATH_TOKEN_RE = re.compile(r"(\\[a-zA-Z]+|[=^_+*/<>×÷≤≥±%])")
+_CURRENCY_PROSE_RE = re.compile(r"^\d[\d.,]*\s+[A-Za-z]{2,}")
+
+
+def _collapse_math_newlines(expr: str) -> str:
+    """Rapatkan baris kosong/newline dalam ekspresi LaTeX agar aman terhadap line_breaks=True."""
+    return " ".join(part.strip() for part in expr.splitlines() if part.strip())
+
+
+def _normalize_prose_math(segment: str) -> str:
+    """Rapikan blok LaTeX & cegah simbol dolar mata uang merusak KaTeX pada teks non-kode."""
+    placeholders: dict[str, str] = {}
+
+    def _stash(rendered: str) -> str:
+        token = f"@@MATH{len(placeholders)}@@"
+        placeholders[token] = rendered
+        return token
+
+    # 1. Amankan blok display math $$...$$ dan \[...\] dengan jarak baris bersih
+    segment = _DISPLAY_DOLLAR_RE.sub(
+        lambda m: _stash(f"\n\n$${_collapse_math_newlines(m.group(1))}$$\n\n"),
+        segment,
+    )
+    segment = _DISPLAY_BRACKET_RE.sub(
+        lambda m: _stash(f"\n\n$${_collapse_math_newlines(m.group(1))}$$\n\n"),
+        segment,
+    )
+
+    # 2. Amankan inline math \(...\) agar tidak terpecah oleh line break
+    segment = _INLINE_PAREN_RE.sub(
+        lambda m: _stash(rf"\({_collapse_math_newlines(m.group(1))}\)"),
+        segment,
+    )
+
+    # 3. Prioritaskan inline math $...$ yang memuat perintah LaTeX (mis. \times, \le, \text)
+    #    agar tidak pernah dibajak oleh nominal dolar tunggal di awal kalimat
+    segment = _INLINE_LATEX_DOLLAR_RE.sub(
+        lambda m: _stash(f"${m.group(1).strip()}$"),
+        segment,
+    )
+
+    # 4. Bedakan sisa $...$ simbol matematika sederhana vs nominal mata uang dolar
+    def _classify_inline_dollar(match: re.Match[str]) -> str:
+        inner = match.group(1).strip()
+        if not inner:
+            return match.group(0)
+        looks_like_currency_prose = bool(_CURRENCY_PROSE_RE.match(inner))
+        if _MATH_TOKEN_RE.search(inner) and not looks_like_currency_prose:
+            return _stash(f"${inner}$")
+        return rf"\${match.group(1)}\$"
+
+    segment = _INLINE_DOLLAR_RE.sub(_classify_inline_dollar, segment)
+
+    # 5. Escape simbol '$' mata uang tunggal tersisa di depan angka (mis. "$1,500" / "$0")
+    segment = re.sub(r"(?<!\\)\$(?=\d)", r"\$", segment)
+
+    for token, rendered in placeholders.items():
+        segment = segment.replace(token, rendered)
+    return re.sub(r"\n{3,}", "\n\n", segment)
+
+
+def format_markdown_for_ui(text: str) -> str:
+    """Format teks Markdown & ekspresi matematika LaTeX agar ter-render rapi di gr.Chatbot."""
+    if not text:
+        return ""
+    parts = _CODE_SPLIT_RE.split(text)
+    formatted: list[str] = []
+    for idx, part in enumerate(parts):
+        # Indeks ganjil adalah blok kode (```...``` atau `...`) -> pertahankan apa adanya
+        formatted.append(part if idx % 2 == 1 else _normalize_prose_math(part))
+    return "".join(formatted).strip()
+
+
 def format_idr(val: int | float) -> str:
     """Format nominal Rupiah dengan pemisah ribuan titik khas Indonesia."""
     sign = "-" if val < 0 else ""
@@ -804,6 +1026,11 @@ def render_ter_slip_html(res: dict[str, Any]) -> str:
         f"<span><i class='pajakai-dot pajakai-seg-thp'></i>Take-Home Pay ({thp_pct:.2f}%)</span>"
         f"<span><i class='pajakai-dot pajakai-seg-tax'></i>PPh 21 Dipotong ({tax_pct:.2f}%)</span>"
         "</div>"
+        "</div>"
+        "<div class='pajakai-formula-box'>"
+        "<div class='pajakai-formula-lbl'>Rumus Deterministik (PP 58/2023)</div>"
+        f"PPh 21 = Bruto × Tarif TER = {format_idr(bruto)} × {tarif:.2f}% "
+        f"= <strong>{format_idr(pph)}</strong>"
         "</div>"
         "<table class='pajakai-kv-table'>"
         f"<tr><td>Gaji Bruto Teratur</td><td>{format_idr(gaji)}</td></tr>"
@@ -880,6 +1107,16 @@ def render_dtp_slip_html(res: dict[str, Any]) -> str:
         "</div>"
         "</div>"
         f"<div class='pajakai-slip-note'><strong>Alasan Verifikasi:</strong> {alasan}</div>"
+        "<div class='pajakai-formula-box'>"
+        "<div class='pajakai-formula-lbl'>Formula Take-Home Pay (PMK 105/2025)</div>"
+        + (
+            f"THP Bersih = {format_idr(total_bruto)} (PPh 21 {format_idr(dtp_amt)} "
+            f"dibayar tunai pemerintah) = <strong>{format_idr(thp_bersih)}</strong>"
+            if eligible
+            else f"THP Bersih = {format_idr(total_bruto)} − {format_idr(dipotong)} "
+            f"= <strong>{format_idr(thp_bersih)}</strong>"
+        )
+        + "</div>"
         "<table class='pajakai-kv-table' style='margin-top:10px;'>"
         f"<tr><td>Kode KLU Pemberi Kerja</td><td>{klu}</td></tr>"
         f"<tr><td>Sektor Industri</td><td>{sektor}</td></tr>"
@@ -974,6 +1211,13 @@ def render_december_slip_html(res: dict[str, Any]) -> str:
         f"<div class='pajakai-kpi-val'>{format_idr(pph_year)}</div>"
         f"<div class='pajakai-kpi-sub'>Sudah dipotong Jan–Nov: {format_idr(jan_nov)}</div>"
         "</div>"
+        "</div>"
+        "<div class='pajakai-formula-box'>"
+        "<div class='pajakai-formula-lbl'>Formula Rekonsiliasi (PMK 168/2023)</div>"
+        f"PKP = ⌊({format_idr(neto)} − {format_idr(ptkp_val)}) / 1.000⌋ × 1.000 "
+        f"= <strong>{format_idr(pkp)}</strong><br/>"
+        f"PPh Desember = {format_idr(pph_year)} − {format_idr(jan_nov)} "
+        f"= <strong>{format_idr(pph_dec)}</strong>"
         "</div>"
         "<table class='pajakai-kv-table'>"
         f"<tr><td>Penghasilan Bruto Setahun</td><td>{format_idr(bruto)}</td></tr>"
