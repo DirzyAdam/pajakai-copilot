@@ -6,6 +6,7 @@ import argparse
 import json
 import math
 import sys
+from itertools import pairwise
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -82,7 +83,7 @@ def verify_sqlite_and_csvs() -> bool:
         rows = res["rows"]
         continuous = len(rows) == exp_len and rows[0]["min_bruto"] == 0
         if continuous:
-            for prev, curr in zip(rows, rows[1:], strict=False):
+            for prev, curr in pairwise(rows):
                 bad_gap = curr["min_bruto"] != prev["max_bruto"] + 1
                 bad_rate = curr["tarif_persen"] <= prev["tarif_persen"]
                 if bad_gap or bad_rate:
@@ -221,7 +222,7 @@ def verify_live_integrations() -> bool:
                     f"Regulasi diharapkan tidak di top-3 (ditemukan: {regs_found})",
                 )
                 ok = False
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             _print("FAIL", f"FAISS Retrieval ({expected_reg})", str(exc))
             ok = False
 
@@ -249,7 +250,7 @@ def verify_live_integrations() -> bool:
                     f"Diharapkan 45 contoh, ditemukan {len(examples)}",
                 )
                 ok = False
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         _print("FAIL", f"LangSmith Dataset ({DATASET_NAME})", str(exc))
         ok = False
 
@@ -257,6 +258,7 @@ def verify_live_integrations() -> bool:
 
 
 def main() -> int:
+    """Entrypoint CLI verifikasi Exit Gate Fase 1 (CSV, SQLite, FAISS, & LangSmith)."""
     parser = argparse.ArgumentParser(description="Verifikasi Exit Gate Fase 1 PajakAI Copilot")
     parser.add_argument(
         "--check-live",

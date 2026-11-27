@@ -137,7 +137,7 @@ def run_local_checks() -> bool:
     for mod in REQUIRED_IMPORTS:
         try:
             importlib.import_module(mod)
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             failed_imports.append(f"{mod} ({exc})")
 
     if not failed_imports:
@@ -171,7 +171,7 @@ def run_local_checks() -> bool:
             "src/config.py",
             f"FAST={fast_p[0]}:{fast_p[1]} | STRONG={strong_p[0]}:{strong_p[1]}",
         )
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         _print_result("FAIL", "src/config.py", str(exc))
         all_passed = False
 
@@ -214,7 +214,7 @@ def run_live_checks() -> bool:
             resp = gemini_llm.invoke("Balas tepat satu kata saja: OK")
             text = (getattr(resp, "text", None) or str(resp.content)).strip().replace("\n", " ")
             _print_result("PASS", f"Gemini Chat ({gemini_spec})", f"Respons: '{text[:40]}'")
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             _print_result("FAIL", "Gemini Chat", str(exc))
             all_passed = False
 
@@ -226,7 +226,7 @@ def run_live_checks() -> bool:
                 f"Gemini Embedding ({settings.embedding_model})",
                 f"Dimensi vektor: {len(vec)}",
             )
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             _print_result("FAIL", "Gemini Embedding", str(exc))
             all_passed = False
 
@@ -246,7 +246,7 @@ def run_live_checks() -> bool:
             resp = groq_llm.invoke("Balas tepat satu kata saja: OK")
             text = (getattr(resp, "text", None) or str(resp.content)).strip().replace("\n", " ")
             _print_result("PASS", f"Groq Chat ({groq_spec})", f"Respons: '{text[:40]}'")
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             _print_result("FAIL", "Groq Chat", str(exc))
             all_passed = False
 
@@ -264,7 +264,7 @@ def run_live_checks() -> bool:
                 "LangSmith API",
                 f"Autentikasi berhasil ({len(projects)} proyek terdeteksi pada sampel)",
             )
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             _print_result("FAIL", "LangSmith API", str(exc))
             all_passed = False
 
@@ -285,12 +285,11 @@ def run_live_checks() -> bool:
         try:
             import psycopg
 
-            with psycopg.connect(db_url, connect_timeout=10) as conn:
-                with conn.cursor() as cur:
-                    cur.execute("SELECT 1;")
-                    row = cur.fetchone()
+            with psycopg.connect(db_url, connect_timeout=10) as conn, conn.cursor() as cur:
+                cur.execute("SELECT 1;")
+                row = cur.fetchone()
             _print_result("PASS", label, f"Koneksi aktif (SELECT 1 -> {row})")
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             _print_result("FAIL", label, str(exc))
             all_passed = False
 
@@ -299,6 +298,7 @@ def run_live_checks() -> bool:
 
 
 def main() -> int:
+    """Entrypoint CLI verifikasi kesiapan lingkungan dan konektivitas Fase 0."""
     parser = argparse.ArgumentParser(description="Verifikasi kesiapan Fase 0 PajakAI Copilot")
     parser.add_argument(
         "--check-live",

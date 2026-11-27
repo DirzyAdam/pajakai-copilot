@@ -20,6 +20,7 @@ def _print(status: str, label: str, detail: str = "") -> None:
 
 
 def main(*, check_live: bool = False) -> int:
+    """Entrypoint CLI audit Exit Gate Fase 3 terhadap KPI pada experiment_results.json."""
     print("=== Audit Exit Gate Fase 3: PajakAI Copilot ===\n")
     if not RESULTS_FILE.is_file():
         _print(

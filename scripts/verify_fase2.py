@@ -27,6 +27,7 @@ def _print(status: str, label: str, detail: str = "") -> None:
 
 
 def run_local_checks() -> bool:
+    """Jalankan audit lokal Fase 2 (prompt 7 bagian, skema Pydantic, & 3 kalkulator)."""
     print("=== Audit Lokal Fase 2: PajakAI Copilot ===\n")
     ok = True
 
@@ -35,7 +36,7 @@ def run_local_checks() -> bool:
         try:
             text = load_prompt(name)
             _print("PASS", f"Prompt prompts/{name}.md", f"7 bagian lengkap ({len(text)} char)")
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             _print("FAIL", f"Prompt prompts/{name}.md", str(exc))
             ok = False
 
@@ -49,7 +50,7 @@ def run_local_checks() -> bool:
             "Kontrak Pydantic (src/schemas.py)",
             "Input, RouterDecision, ReflectionAudit",
         )
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         _print("FAIL", "Kontrak Pydantic (src/schemas.py)", str(exc))
         ok = False
 
@@ -69,7 +70,7 @@ def run_local_checks() -> bool:
             f"TER=Rp {ter.pph21_bulanan:,} | Des=Rp {dec.pph21_desember:,} "
             f"| DTP=Rp {dtp.pph21_ditanggung_pemerintah:,}",
         )
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         _print("FAIL", "Kalkulator Deterministik", str(exc))
         ok = False
 
@@ -77,6 +78,7 @@ def run_local_checks() -> bool:
 
 
 async def run_live_fx_checks() -> bool:
+    """Jalankan audit live konversi USD/SGD dan TTL cache 6 jam ke Frankfurter API v1."""
     print("\n=== Audit Live Fase 2 (Frankfurter API v1) ===\n")
     clear_fx_cache()
     ok = True
@@ -123,6 +125,7 @@ async def run_live_fx_checks() -> bool:
 
 
 def main() -> int:
+    """Entrypoint CLI verifikasi Exit Gate Fase 2 (lokal & live Frankfurter API)."""
     parser = argparse.ArgumentParser(description="Verifikasi Exit Gate Fase 2 PajakAI Copilot")
     parser.add_argument(
         "--check-live",

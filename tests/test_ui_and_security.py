@@ -12,6 +12,7 @@ from langchain_core.messages import AIMessage
 
 from src.graph.observability import anonymize_payload
 from src.graph.workflow import build_pajak_graph, open_checkpointer, run_agent_turn
+from src.rag.vector_store import load_vector_store, retrieve_legal_docs
 from src.schemas import VALID_PTKP_CODES, ExtractedTaxParams, ReflectionAudit, RouterDecision
 from src.ui.api_server import create_app
 from src.ui.chat_history import (
@@ -362,6 +363,47 @@ class TestMCPToolsAndQuickCalculators:
         many = [{"thread_id": f"t-{i}", "title": f"Sesi {i}", "messages": []} for i in range(45)]
         assert len(normalize_sessions(many)) == MAX_SAVED_SESSIONS
         assert deserialize_chat_messages([{"role": "user", "content": "Halo"}])[0].role == "user"
+
+    def test_bm25_fallback_works_without_google_api_key(self) -> None:
+        # Pastikan fallback BM25 membaca index.pkl secara offline meski GOOGLE_API_KEY tidak ada
+        load_vector_store.cache_clear()
+        with patch(
+            "src.rag.vector_store.get_embeddings",
+            side_effect=ValueError("API key required for Gemini Developer API"),
+        ):
+            docs = retrieve_legal_docs("tarif efektif bulanan PP 58/2023", k=3)
+            pasal_res = cari_pasal_pph21("biaya jabatan Desember", regulasi="PMK 168/2023")
+
+        assert len(docs) >= 1
+        assert docs[0]["retrieval_mode"] == "bm25_fallback"
+        assert pasal_res["status"] == "ok"
+        assert pasal_res["jumlah_hasil"] >= 1
+        assert all(item["regulasi"] == "PMK 168/2023" for item in pasal_res["hasil"])
+        load_vector_store.cache_clear()
+
+    def test_mcp_docstrings_match_actual_return_keys(self) -> None:
+        ter = hitung_pph21_ter(10_000_000, "TK/0")
+        ter_doc = hitung_pph21_ter.__doc__ or ""
+        for key in ("tarif_ter_persen", "pph21_bulanan", "take_home_pay_estimasi", "dasar_hukum"):
+            assert key in ter
+            assert key in ter_doc
+
+        dec = hitung_rekonsiliasi_desember(240_000_000, "K/1", 17_600_000, 3_600_000)
+        dec_doc = hitung_rekonsiliasi_desember.__doc__ or ""
+        for key in (
+            "penghasilan_neto_tahunan",
+            "pkp_tahunan",
+            "pph21_desember",
+            "breakdown_lapisan",
+        ):
+            assert key in dec
+            assert key in dec_doc
+
+        dtp = cek_kelayakan_dtp_2026(8_500_000, "TK/0", "13111")
+        dtp_doc = cek_kelayakan_dtp_2026.__doc__ or ""
+        for key in ("is_eligible_dtp", "pph21_ditanggung_pemerintah", "take_home_pay_bersih"):
+            assert key in dtp
+            assert key in dtp_doc
 
 
 class TestFastAPIHybridEndpoints:

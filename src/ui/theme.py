@@ -741,7 +741,7 @@ def build_pajakai_theme() -> gr.themes.Base:
 def format_idr(val: int | float) -> str:
     """Format nominal Rupiah dengan pemisah ribuan titik khas Indonesia."""
     sign = "-" if val < 0 else ""
-    return f"{sign}Rp {abs(int(round(val))):,}".replace(",", ".")
+    return f"{sign}Rp {abs(round(val)):,}".replace(",", ".")
 
 
 def format_node_label(node_name: str) -> str:

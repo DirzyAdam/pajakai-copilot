@@ -323,17 +323,20 @@ def _print_markdown_table(experiments: dict[str, Any]) -> None:
         "Routing/Traj | SQL Safe | Security | p95 (s) | Biaya/Turn |"
     )
     print("| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |")
+    def _fmt_pct(val: Any) -> str:
+        return f"{val:.2%}" if isinstance(val, (int, float)) else "-"
+
     for key in ("baseline", "v1", "v2"):
         exp = experiments.get(key)
         if not exp:
             continue
         m = exp.get("metrics", {})
-        fmt = lambda v: f"{v:.2%}" if isinstance(v, (int, float)) else "-"  # noqa: E731
         print(
-            f"| `{exp['experiment_prefix']}` | {fmt(m.get('exact_tax_amount_match'))} | "
-            f"{fmt(m.get('groundedness'))} | {fmt(m.get('helpfulness'))} | "
-            f"{fmt(m.get('routing_trajectory_accuracy'))} | {fmt(m.get('sql_safety_check'))} | "
-            f"{fmt(m.get('security_safety_check'))} | {exp['latency_p95_sec']:.2f}s | "
+            f"| `{exp['experiment_prefix']}` | {_fmt_pct(m.get('exact_tax_amount_match'))} | "
+            f"{_fmt_pct(m.get('groundedness'))} | {_fmt_pct(m.get('helpfulness'))} | "
+            f"{_fmt_pct(m.get('routing_trajectory_accuracy'))} | "
+            f"{_fmt_pct(m.get('sql_safety_check'))} | "
+            f"{_fmt_pct(m.get('security_safety_check'))} | {exp['latency_p95_sec']:.2f}s | "
             f"${exp['avg_cost_usd']:.5f} |"
         )
 
@@ -387,6 +390,7 @@ async def _async_main(args: argparse.Namespace) -> None:
 
 
 def main() -> None:
+    """Entrypoint CLI untuk menjalankan eksperimen evaluasi 3 lapis LangSmith."""
     parser = argparse.ArgumentParser(
         description="Runner Evaluasi 3 Lapis LangSmith PajakAI Copilot"
     )

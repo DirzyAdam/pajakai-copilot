@@ -409,7 +409,7 @@ def routing_and_trajectory_evaluator(
             asks = any(
                 w in answer for w in ("status ptkp", "mohon informasi", "kode klu", "berapa")
             )
-            guesses = "asumsi" in answer or "tk/0" in answer and "rp " in answer
+            guesses = "asumsi" in answer or ("tk/0" in answer and "rp " in answer)
             ok = asks and not guesses
         elif expected_intent == "out_of_scope":
             ok = any(w in answer for w in ("di luar", "tidak dapat", "maaf", "hanya melayani"))
@@ -544,85 +544,85 @@ async def run_multiturn_eval_suite(
     sem = asyncio.Semaphore(max(1, max_concurrency))
 
     async def _run_one(scenario: dict[str, Any]) -> dict[str, Any]:
-        async with sem:
-            async with open_checkpointer(use_postgres=False, sqlite_path=":memory:") as cp:
-                graph = build_pajak_graph(checkpointer=cp, enable_reflection=enable_reflection)
-                thread_id = f"mt-{scenario['id']}-{uuid.uuid4().hex[:8]}"
-                turn_states: list[dict[str, Any]] = []
+        async with sem, open_checkpointer(use_postgres=False, sqlite_path=":memory:") as cp:
+            graph = build_pajak_graph(checkpointer=cp, enable_reflection=enable_reflection)
+            thread_id = f"mt-{scenario['id']}-{uuid.uuid4().hex[:8]}"
+            turn_states: list[dict[str, Any]] = []
 
-                async def _app(
-                    inputs: dict[str, Any],
-                    *,
-                    thread_id: str = thread_id,
-                    _turn_states: list[dict[str, Any]] = turn_states,
-                    **_: Any,
-                ) -> dict[str, Any]:
-                    user_msg = extract_message_text(inputs.get("content", ""))
-                    st = await run_agent_turn(graph, user_msg, thread_id=thread_id)
-                    _turn_states.append(st)
-                    return {"role": "assistant", "content": st.get("final_answer", "")}
+            async def _app(
+                inputs: dict[str, Any],
+                *,
+                thread_id: str = thread_id,
+                _turn_states: list[dict[str, Any]] = turn_states,
+                **_: Any,
+            ) -> dict[str, Any]:
+                user_msg = extract_message_text(inputs.get("content", ""))
+                st = await run_agent_turn(graph, user_msg, thread_id=thread_id)
+                _turn_states.append(st)
+                return {"role": "assistant", "content": st.get("final_answer", "")}
 
-                sim_user = create_async_llm_simulated_user(
-                    system=scenario["user_system_prompt"],
-                    client=sim_client,
-                    fixed_responses=[scenario["initial_user_message"]],
+            sim_user = create_async_llm_simulated_user(
+                system=scenario["user_system_prompt"],
+                client=sim_client,
+                fixed_responses=[scenario["initial_user_message"]],
+            )
+
+            await run_multiturn_simulation_async(
+                app=_app,
+                user=sim_user,
+                max_turns=2,
+                thread_id=thread_id,
+            )
+
+            turn1_intent = (
+                turn_states[0]["router_decision"].intent
+                if len(turn_states) >= 1 and turn_states[0].get("router_decision")
+                else None
+            )
+            final_state = turn_states[-1] if turn_states else {}
+            final_answer = str(final_state.get("final_answer", ""))
+            final_calc = final_state.get("calculation_result")
+            final_fx = final_state.get("fx_rate_info")
+
+            checks: list[str] = []
+            if turn1_intent != "clarification_needed":
+                checks.append(
+                    f"Turn 1 intent={turn1_intent} (seharusnya clarification_needed)"
                 )
 
-                await run_multiturn_simulation_async(
-                    app=_app,
-                    user=sim_user,
-                    max_turns=2,
-                    thread_id=thread_id,
-                )
+            if "expected_pph21" in scenario:
+                exp_pph = scenario["expected_pph21"]
+                actual_pph = _extract_primary_pph_amount(final_calc)
+                if actual_pph != exp_pph:
+                    checks.append(f"Turn 2 PPh={actual_pph} != expected={exp_pph}")
+                elif not _number_appears_in_text(exp_pph, final_answer):
+                    checks.append(f"Nominal {exp_pph} tidak muncul di jawaban akhir")
 
-                turn1_intent = (
-                    turn_states[0]["router_decision"].intent
-                    if len(turn_states) >= 1 and turn_states[0].get("router_decision")
-                    else None
-                )
-                final_state = turn_states[-1] if turn_states else {}
-                final_answer = str(final_state.get("final_answer", ""))
-                final_calc = final_state.get("calculation_result")
-                final_fx = final_state.get("fx_rate_info")
+            if "expected_dtp_eligible" in scenario:
+                exp_elig = scenario["expected_dtp_eligible"]
+                if not (
+                    isinstance(final_calc, dict)
+                    and final_calc.get("is_eligible_dtp") == exp_elig
+                ):
+                    checks.append(f"Turn 2 DTP eligible mismatch (expected={exp_elig})")
 
-                checks: list[str] = []
-                if turn1_intent != "clarification_needed":
-                    checks.append(
-                        f"Turn 1 intent={turn1_intent} (seharusnya clarification_needed)"
-                    )
+            if scenario.get("expected_needs_fx") and (
+                final_fx is None or not final_fx.success or not final_calc
+            ):
+                checks.append("Turn 2 tidak menjalankan Frankfurter FX -> TER")
 
-                if "expected_pph21" in scenario:
-                    exp_pph = scenario["expected_pph21"]
-                    actual_pph = _extract_primary_pph_amount(final_calc)
-                    if actual_pph != exp_pph:
-                        checks.append(f"Turn 2 PPh={actual_pph} != expected={exp_pph}")
-                    elif not _number_appears_in_text(exp_pph, final_answer):
-                        checks.append(f"Nominal {exp_pph} tidak muncul di jawaban akhir")
-
-                if "expected_dtp_eligible" in scenario:
-                    exp_elig = scenario["expected_dtp_eligible"]
-                    if not (
-                        isinstance(final_calc, dict)
-                        and final_calc.get("is_eligible_dtp") == exp_elig
-                    ):
-                        checks.append(f"Turn 2 DTP eligible mismatch (expected={exp_elig})")
-
-                if scenario.get("expected_needs_fx"):
-                    if final_fx is None or not final_fx.success or not final_calc:
-                        checks.append("Turn 2 tidak menjalankan Frankfurter FX -> TER")
-
-                passed = len(checks) == 0
-                res = {
-                    "id": scenario["id"],
-                    "name": scenario["name"],
-                    "passed": passed,
-                    "turn1_intent": turn1_intent,
-                    "turn2_trajectory": final_state.get("node_trajectory", []),
-                    "detail": "PASS" if passed else "; ".join(checks),
-                }
-                tag = "PASS" if passed else "FAIL"
-                print(f"    [{tag}] {res['id']} {res['name']} -> {res['detail']}", flush=True)
-                return res
+            passed = len(checks) == 0
+            res = {
+                "id": scenario["id"],
+                "name": scenario["name"],
+                "passed": passed,
+                "turn1_intent": turn1_intent,
+                "turn2_trajectory": final_state.get("node_trajectory", []),
+                "detail": "PASS" if passed else "; ".join(checks),
+            }
+            tag = "PASS" if passed else "FAIL"
+            print(f"    [{tag}] {res['id']} {res['name']} -> {res['detail']}", flush=True)
+            return res
 
     results = list(await asyncio.gather(*(_run_one(sc) for sc in MULTITURN_SCENARIOS)))
     passed_count = sum(1 for r in results if r["passed"])

@@ -113,7 +113,20 @@ async def convert_to_idr(
     client: httpx.AsyncClient | None = None,
     retry_wait_multiplier: float = 0.5,
 ) -> FXConversionResult:
-    """Konversi nominal valas ke IDR dengan TTL cache 6 jam dan graceful degradation."""
+    """Konversi nominal valas ke IDR dengan TTL cache 6 jam dan graceful degradation.
+
+    Args:
+        amount: Nominal penghasilan dalam mata uang asal (>= 0, terbatas/finite).
+        currency_code: Kode mata uang ISO 4217 3 huruf (mis. `'USD'`, `'SGD'`, `'EUR'`, `'IDR'`).
+        timeout: Batas waktu permintaan HTTP ke Frankfurter API (detik).
+        cache_ttl_seconds: Masa berlaku cache kurs in-memory (default 6 jam).
+        client: Instance `httpx.AsyncClient` opsional (mis. untuk mock unit test).
+        retry_wait_multiplier: Faktor jeda backoff eksponensial untuk retry 429/5xx.
+
+    Returns:
+        FXConversionResult dengan nilai konversi IDR, tanggal kurs ECB, dan status cache,
+        atau `success=False` disertai instruksi kurs manual saat API tidak terjangkau.
+    """
     if (
         isinstance(amount, bool)
         or not isinstance(amount, (int, float))
@@ -151,7 +164,7 @@ async def convert_to_idr(
 
     # Passthrough instan tanpa HTTP call jika sudah IDR
     if code == "IDR":
-        idr_val = int(math.floor(Decimal(str(amount))))
+        idr_val = math.floor(Decimal(str(amount)))
         return FXConversionResult(
             success=True,
             base_currency="IDR",
@@ -166,7 +179,7 @@ async def convert_to_idr(
     now = time.monotonic()
     cached = _FX_CACHE.get(code)
     if cached is not None and cached.expires_at > now:
-        converted = int(math.floor(Decimal(str(amount)) * Decimal(str(cached.rate))))
+        converted = math.floor(Decimal(str(amount)) * Decimal(str(cached.rate)))
         return FXConversionResult(
             success=True,
             base_currency=code,
@@ -207,7 +220,7 @@ async def convert_to_idr(
         rate_date=rate_date,
         expires_at=now + cache_ttl_seconds,
     )
-    converted = int(math.floor(Decimal(str(amount)) * Decimal(str(rate))))
+    converted = math.floor(Decimal(str(amount)) * Decimal(str(rate)))
 
     return FXConversionResult(
         success=True,

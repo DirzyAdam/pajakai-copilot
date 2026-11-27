@@ -133,6 +133,7 @@ def seed_langsmith_dataset(*, dry_run: bool = False) -> dict[str, Any]:
 
 
 def main() -> None:
+    """Entrypoint CLI untuk memvalidasi dan menyinkronkan dataset pajakai-golden-v1."""
     parser = argparse.ArgumentParser(description="Seed dataset pajakai-golden-v1 ke LangSmith")
     parser.add_argument(
         "--dry-run",

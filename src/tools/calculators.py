@@ -43,7 +43,7 @@ def _to_non_negative_int_rupiah(value: int | float, field_name: str) -> int:
         raise TaxValidationError(
             f"Field '{field_name}' tidak boleh bernilai negatif (diterima: {value})."
         )
-    return int(math.floor(dec_val))
+    return math.floor(dec_val)
 
 
 def _resolve_ptkp(status_ptkp: str, *, db_path: Path | None = None) -> dict:
@@ -72,6 +72,18 @@ def calculate_pph21_ter_monthly(
 
     Rumus deterministik:
         PPh 21 Bulanan = floor(Total Bruto Bulanan * Tarif TER(Kategori PTKP, Total Bruto))
+
+    Args:
+        bruto_bulanan: Gaji dan tunjangan bruto teratur bulanan (IDR >= 0).
+        status_ptkp: Kode PTKP resmi (`TK/0` s.d. `K/3`).
+        tunjangan_atau_thr: Tambahan THR atau bonus tidak teratur bulan berjalan (IDR >= 0).
+        db_path: Path opsional ke database SQLite pajak.db.
+
+    Returns:
+        TERMonthlyResult berisi kategori TER, tarif persen, PPh 21 bulanan, dan take-home pay.
+
+    Raises:
+        TaxValidationError: Jika nominal negatif/non-finite atau status PTKP tidak valid.
     """
     gaji_int = _to_non_negative_int_rupiah(bruto_bulanan, "bruto_bulanan")
     thr_int = _to_non_negative_int_rupiah(tunjangan_atau_thr, "tunjangan_atau_thr")
@@ -91,7 +103,7 @@ def calculate_pph21_ter_monthly(
 
     tarif_persen = float(ter_row["tarif_persen"])
     pph21_exact = Decimal(total_bruto) * Decimal(str(tarif_persen)) / Decimal(100)
-    pph21_bulanan = int(math.floor(pph21_exact))
+    pph21_bulanan = math.floor(pph21_exact)
     take_home_pay = total_bruto - pph21_bulanan
 
     return TERMonthlyResult(
@@ -118,7 +130,24 @@ def calculate_pph21_december_reconciliation(
     jumlah_bulan_bekerja: int = 12,
     db_path: Path | None = None,
 ) -> DecemberReconciliationResult:
-    """Hitung rekonsiliasi PPh 21 Masa Pajak Terakhir (Desember) sesuai PMK 168/2023 & Pasal 17."""
+    """Hitung rekonsiliasi PPh 21 Masa Pajak Terakhir (Desember) sesuai PMK 168/2023 & Pasal 17.
+
+    Args:
+        bruto_tahunan: Total penghasilan bruto kumulatif setahun (IDR >= 0).
+        status_ptkp: Kode PTKP resmi (`TK/0` s.d. `K/3`).
+        total_pph21_dipotong_jan_nov: Akumulasi potongan PPh 21 Masa Pajak Jan-Nov (IDR >= 0).
+        iuran_pensiun_tahunan: Total iuran pensiun/THT dibayar sendiri setahun (IDR >= 0).
+        zakat_tahunan: Total zakat/sumbangan keagamaan wajib melalui pemberi kerja (IDR >= 0).
+        jumlah_bulan_bekerja: Jumlah bulan bekerja aktif pada tahun pajak (1-12).
+        db_path: Path opsional ke database SQLite pajak.db.
+
+    Returns:
+        DecemberReconciliationResult lengkap dengan Biaya Jabatan, PKP, rincian 5 lapisan
+        Pasal 17 UU HPP, PPh 21 Desember, dan status kurang/lebih bayar atau nihil.
+
+    Raises:
+        TaxValidationError: Jika input negatif, bulan di luar 1-12, atau PTKP tidak valid.
+    """
     bruto_int = _to_non_negative_int_rupiah(bruto_tahunan, "bruto_tahunan")
     dipotong_int = _to_non_negative_int_rupiah(
         total_pph21_dipotong_jan_nov, "total_pph21_dipotong_jan_nov"
@@ -137,7 +166,7 @@ def calculate_pph21_december_reconciliation(
     # Biaya Jabatan: 5% dari bruto, maksimal Rp 500.000/bulan (Rp 6.000.000 untuk 12 bulan)
     biaya_jabatan_cap = BIAYA_JABATAN_MAX_PER_MONTH * jumlah_bulan_bekerja
     biaya_jabatan = min(
-        int(math.floor(BIAYA_JABATAN_RATE * Decimal(bruto_int))),
+        math.floor(BIAYA_JABATAN_RATE * Decimal(bruto_int)),
         biaya_jabatan_cap,
     )
 
@@ -159,7 +188,7 @@ def calculate_pph21_december_reconciliation(
         taxable_in_band = remaining_pkp if is_last else min(remaining_pkp, max_pkp - prev_cap)
         tarif_persen = float(br["tarif_persen"])
         band_tax_dec = Decimal(taxable_in_band) * Decimal(str(tarif_persen)) / Decimal(100)
-        band_tax = int(math.floor(band_tax_dec))
+        band_tax = math.floor(band_tax_dec)
 
         breakdown.append(
             Pasal17BracketBreakdown(
@@ -173,7 +202,7 @@ def calculate_pph21_december_reconciliation(
         remaining_pkp -= taxable_in_band
         prev_cap = max_pkp
 
-    pph21_tahunan = int(math.floor(total_tax_dec))
+    pph21_tahunan = math.floor(total_tax_dec)
     pph21_desember = pph21_tahunan - dipotong_int
 
     status_rekonsiliasi: ReconciliationStatus
@@ -221,7 +250,22 @@ def evaluate_dtp_2026_eligibility(
     penghasilan_tidak_teratur: int | float = 0,
     db_path: Path | None = None,
 ) -> DTPEligibilityResult:
-    """Evaluasi kelayakan insentif PPh 21 DTP Tahun Anggaran 2026 (PMK 105/2025)."""
+    """Evaluasi kelayakan insentif PPh 21 DTP Tahun Anggaran 2026 (PMK 105/2025).
+
+    Args:
+        bruto_tetap_teratur: Penghasilan bruto tetap & teratur bulanan (IDR >= 0; batas <= 10 jt).
+        status_ptkp: Kode PTKP resmi (`TK/0` s.d. `K/3`).
+        kode_klu: Kode KLU 5 digit pemberi kerja pada Lampiran huruf A PMK 105/2025.
+        penghasilan_tidak_teratur: Tambahan THR atau bonus bulan berjalan (IDR >= 0).
+        db_path: Path opsional ke database SQLite pajak.db.
+
+    Returns:
+        DTPEligibilityResult berisi status kelayakan, alasan verifikasi, PPh 21 ditanggung
+        pemerintah (tunai), PPh 21 dipotong pegawai, dan take-home pay bersih.
+
+    Raises:
+        TaxValidationError: Jika nominal tidak valid, kode KLU kosong, atau PTKP ilegal.
+    """
     bruto_tetap = _to_non_negative_int_rupiah(bruto_tetap_teratur, "bruto_tetap_teratur")
     tidak_teratur = _to_non_negative_int_rupiah(
         penghasilan_tidak_teratur, "penghasilan_tidak_teratur"

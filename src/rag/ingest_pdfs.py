@@ -21,6 +21,8 @@ RAW_PDF_DIR = PROJECT_ROOT / "data" / "raw_pdfs"
 
 @dataclass(frozen=True)
 class PDFSourceSpec:
+    """Spesifikasi sumber PDF regulasi, rentang halaman, dan batas pasal untuk indexing FAISS."""
+
     filename: str
     regulasi: str
     max_pasal: int
@@ -335,6 +337,7 @@ def build_faiss_index(
 
 
 def main() -> None:
+    """Entrypoint CLI untuk menjalankan pipeline Semantic RAG (PDF -> FAISS)."""
     parser = argparse.ArgumentParser(description="Bangun indeks FAISS Semantic RAG PajakAI Copilot")
     parser.add_argument(
         "--dry-run",

@@ -38,6 +38,7 @@ class TaxUserInput(BaseModel):
     @field_validator("message", mode="before")
     @classmethod
     def sanitize_whitespace(cls, value: object) -> str:
+        """Hapus karakter kontrol ASCII dan rapikan spasi berlebih pada input pengguna."""
         if not isinstance(value, str):
             raise ValueError("Pesan input harus berupa teks (str).")
         # Buang karakter kontrol ASCII (null byte, bell, dll.) lalu rapikan spasi
@@ -99,6 +100,7 @@ class ExtractedTaxParams(BaseModel):
     @field_validator("status_ptkp", mode="before")
     @classmethod
     def normalize_ptkp(cls, value: object) -> str | None:
+        """Normalisasi kode PTKP ke huruf kapital tanpa spasi (mis. `'k/1 '` -> `'K/1'`)."""
         if value is None:
             return None
         cleaned = str(value).strip().upper().replace(" ", "")
@@ -107,6 +109,7 @@ class ExtractedTaxParams(BaseModel):
     @field_validator("kode_klu", mode="before")
     @classmethod
     def normalize_klu(cls, value: object) -> str | None:
+        """Bersihkan spasi di sekeliling kode KLU 5 digit."""
         if value is None:
             return None
         cleaned = str(value).strip()
@@ -151,6 +154,7 @@ class RouterDecision(BaseModel):
     @field_validator("currency_code", mode="before")
     @classmethod
     def normalize_currency(cls, value: object) -> str | None:
+        """Normalisasi kode mata uang ISO 4217 menjadi huruf kapital."""
         if value is None:
             return None
         cleaned = str(value).strip().upper()

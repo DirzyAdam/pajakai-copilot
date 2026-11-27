@@ -35,8 +35,9 @@ def hitung_pph21_ter(
             atau bonus dalam Rupiah (default 0).
 
     Returns:
-        Dictionary berisi kategori_ter, tarif_persen, pph21_bulanan, take_home_pay_estimasi,
-        nilai_ptkp_tahunan, dan dasar_hukum.
+        Dictionary berisi status, kategori_ter, total_bruto_bulanan, min_bruto_lapisan,
+        max_bruto_lapisan, tarif_ter_persen, pph21_bulanan, take_home_pay_estimasi,
+        dasar_hukum, dan disclaimer.
     """
     try:
         res = calculate_pph21_ter_monthly(
@@ -72,8 +73,9 @@ def hitung_rekonsiliasi_desember(
         jumlah_bulan_bekerja: Jumlah bulan bekerja aktif pada tahun pajak (1 sampai 12, default 12).
 
     Returns:
-        Dictionary berisi biaya_jabatan, neto_tahunan, pkp_tahunan, pph21_terutang_tahunan,
-        pph21_desember, status_rekonsiliasi, dan breakdown_lapisan.
+        Dictionary berisi status, biaya_jabatan, penghasilan_neto_tahunan, nilai_ptkp_tahunan,
+        pkp_tahunan, pph21_terutang_tahunan, pph21_desember, status_rekonsiliasi,
+        breakdown_lapisan, dasar_hukum, dan disclaimer.
     """
     try:
         res = calculate_pph21_december_reconciliation(
@@ -108,8 +110,9 @@ def cek_kelayakan_dtp_2026(
         penghasilan_tidak_teratur: Tambahan THR atau bonus bulan berjalan dalam Rupiah (default 0).
 
     Returns:
-        Dictionary berisi is_eligible_dtp, alasan, nama_sektor, deskripsi_klu,
-        pph21_ditanggung_pemerintah, pph21_dipotong_pegawai, dan take_home_pay_estimasi.
+        Dictionary berisi status, is_eligible_dtp, alasan, nama_sektor, deskripsi_klu,
+        pph21_ditanggung_pemerintah, pph21_dipotong_pegawai, take_home_pay_bersih,
+        dasar_hukum, dan disclaimer.
     """
     try:
         res = evaluate_dtp_2026_eligibility(

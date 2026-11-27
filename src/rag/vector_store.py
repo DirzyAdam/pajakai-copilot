@@ -8,11 +8,13 @@ import math
 import re
 import time
 from collections import Counter
+from contextlib import suppress
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
 from langchain_community.vectorstores import FAISS
+from langchain_core.embeddings import Embeddings
 
 from src.config import PROJECT_ROOT, get_embeddings, get_settings
 
@@ -75,6 +77,18 @@ _STOPWORDS_ID = frozenset(
 )
 
 
+class _OfflinePlaceholderEmbeddings(Embeddings):
+    """Embedding placeholder agar docstore FAISS (index.pkl) dapat dibaca tanpa GOOGLE_API_KEY."""
+
+    def embed_documents(self, texts: list[str]) -> list[list[float]]:
+        """Tolak panggilan embed dokumen pada mode offline BM25."""
+        raise RuntimeError("Embedding API tidak tersedia pada mode offline BM25.")
+
+    def embed_query(self, text: str) -> list[float]:
+        """Tolak panggilan embed kueri pada mode offline BM25."""
+        raise RuntimeError("Embedding API tidak tersedia pada mode offline BM25.")
+
+
 def _resolve_index_dir(index_dir: Path | None = None) -> Path:
     if index_dir is not None:
         return index_dir.resolve()
@@ -100,6 +114,23 @@ def load_vector_store(index_dir_str: str | None = None) -> FAISS:
     )
 
 
+@lru_cache(maxsize=2)
+def _load_docstore_documents(index_dir_str: str | None = None) -> list[Any]:
+    """Muat seluruh dokumen chunk dari index.pkl lokal tanpa membutuhkan GOOGLE_API_KEY."""
+    index_dir = _resolve_index_dir(Path(index_dir_str) if index_dir_str else None)
+    if not (index_dir / "index.faiss").is_file():
+        raise FileNotFoundError(
+            f"Indeks FAISS tidak ditemukan di {index_dir}. "
+            "Jalankan `python -m src.rag.ingest_pdfs` terlebih dulu."
+        )
+    store = FAISS.load_local(
+        str(index_dir),
+        _OfflinePlaceholderEmbeddings(),
+        allow_dangerous_deserialization=True,
+    )
+    return list(getattr(store.docstore, "_dict", {}).values())
+
+
 def _tokenize_legal(text: str) -> list[str]:
     """Tokenisasi teks hukum Indonesia sambil menjaga nomor regulasi (mis. 58/2023, 168/2023)."""
     lowered = text.lower()
@@ -110,8 +141,7 @@ def _tokenize_legal(text: str) -> list[str]:
 @lru_cache(maxsize=2)
 def _build_bm25_corpus(index_dir_str: str | None = None) -> dict[str, Any]:
     """Bangun statistik IDF/BM25 ringan di memori dari 305 chunk docstore FAISS lokal."""
-    store = load_vector_store(index_dir_str)
-    docs = list(getattr(store.docstore, "_dict", {}).values())
+    docs = _load_docstore_documents(index_dir_str)
     doc_tokens: list[list[str]] = []
     doc_tfs: list[Counter[str]] = []
     df: Counter[str] = Counter()
@@ -208,10 +238,8 @@ def _embed_query_cached(store: FAISS, query: str) -> list[float]:
     if not _CACHE_LOADED:
         _CACHE_LOADED = True
         if _CACHE_FILE.is_file():
-            try:
+            with suppress(Exception):
                 _QUERY_EMBED_CACHE.update(json.loads(_CACHE_FILE.read_text(encoding="utf-8")))
-            except Exception:
-                pass
 
     cache_key = " ".join(query.strip().lower().split())
     cached = _QUERY_EMBED_CACHE.get(cache_key)
@@ -224,11 +252,9 @@ def _embed_query_cached(store: FAISS, query: str) -> list[float]:
     try:
         vec = store.embedding_function.embed_query(query)
         _QUERY_EMBED_CACHE[cache_key] = vec
-        try:
+        with suppress(Exception):
             _CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
             _CACHE_FILE.write_text(json.dumps(_QUERY_EMBED_CACHE), encoding="utf-8")
-        except Exception:
-            pass
         return vec
     except Exception as exc:
         if "429" in str(exc) or "RESOURCE_EXHAUSTED" in str(exc):
@@ -256,11 +282,11 @@ def retrieve_legal_docs(
 ) -> list[dict[str, Any]]:
     """Cari potongan regulasi PPh 21 paling relevan (FAISS semantic + fallback BM25 lokal)."""
     index_dir_str = str(index_dir.resolve()) if index_dir else None
-    store = load_vector_store(index_dir_str)
     fetch_k = max(k * 4, 12)
     retrieval_mode = "faiss_semantic"
 
     try:
+        store = load_vector_store(index_dir_str)
         query_vec = _embed_query_cached(store, query)
         results = store.similarity_search_with_score_by_vector(query_vec, k=fetch_k)
     except Exception as exc:

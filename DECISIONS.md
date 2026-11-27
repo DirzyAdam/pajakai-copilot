@@ -26,7 +26,7 @@ Dokumen ini mencatat keputusan arsitektur utama (*trade-off*, konteks, dan konse
      - Seluruh model diinisialisasi dengan `max_retries=0` dan `timeout` eksplisit (`LLM_TIMEOUT_SECONDS=20`) agar kegagalan 429/5xx segera dialihkan ke penyedia cadangan tanpa *cascading timeout*.
      - Parsing spec menggunakan `split(":", 1)` ke `init_chat_model(model=model_id, model_provider=provider)` sehingga model ID bergaris miring (`/`) diteruskan tanpa konflik.
   2. **Embedding:** Menggunakan `gemini-embedding-001` (dimensi MRL `768`) melalui Google GenAI API ketimbang model lokal berbasis PyTorch agar ukuran *image* Docker tetap ringkas dan *cold start* cepat.
-  3. **Redaksi Rahasia:** Prefix API key Groq (`gsk_`) akan dimasukkan dalam daftar pola redaksi LangSmith pada Fase 4 bersama `AIza`, `sk-`, dan `lsv2_`.
+  3. **Redaksi Rahasia:** Prefix API key Groq (`gsk_`) telah dimasukkan dalam daftar pola redaksi LangSmith pada `src/graph/observability.py` bersama `AIza`, `sk-`, dan `lsv2_`.
 - **Konsekuensi:** Operasi harian dan eksperimen evaluasi 45 kasus berjalan mulus tanpa *rate-limit storm* 8K TPM, sekaligus tetap terlindungi *cross-provider fallback* ke Groq dengan efisiensi token prompt ~50% lebih ramping.
 
 ---
@@ -77,6 +77,20 @@ Dokumen ini mencatat keputusan arsitektur utama (*trade-off*, konteks, dan konse
 
 ---
 
-## ADR-006 (Direncanakan untuk Fase 5)
+## ADR-006: Antarmuka Hybrid FastAPI + Gradio 6.32 MCP Server, Keamanan Demo Publik 4 Lapis, Riwayat Chat Privat (`gr.BrowserState`), & 2-Job CI/CD Gate
 
-- **ADR-006 (Fase 5):** Neon Free Postgres vs Supabase Free / SQLite lokal untuk *checkpointer* produksi.
+- **Status:** Diterima (Fase 4)
+- **Konteks:** Aplikasi perlu melayani tiga tipe konsumen sekaligus dari satu proses ASGI ringan yang ramah kontainer 512 MB–1 GB: (1) pengguna akhir & rekruter di browser web, (2) integrasi klien eksternal via REST/SSE OpenAPI (`/docs`) serta *health probe* (`/healthz`), dan (3) klien AI eksternal (**Claude Desktop / Cursor**) melalui protokol **MCP**. Sebagai demo publik di internet, aplikasi juga menghadapi risiko penyalahgunaan kuota LLM, kebocoran kunci API BYOK, potensi kebocoran riwayat percakapan antar pengunjung, serta regresi diam-diam saat kode diubah.
+- **Keputusan:**
+  1. **Single-Process Hybrid Server (`src/ui/api_server.py`):** Memasang UI Gradio 6.32 ke root `/` di atas FastAPI via `gr.mount_gradio_app(..., mcp_server=True)` dengan *lifespan manager* tunggal untuk *checkpointer* dan `StateGraph`.
+  2. **Kebersihan Skema Remote MCP Server (`src/ui/mcp_tools.py` & `src/ui/gradio_app.py`):** Mengekspos tepat **4 public MCP tools** (`hitung_pph21_ter`, `hitung_rekonsiliasi_desember`, `cek_kelayakan_dtp_2026`, `cari_pasal_pph21`) melalui `gr.api(..., api_visibility="public")`, mengunci seluruh *callback* internal UI ke `api_visibility="private"`, dan menggunakan nilai awal statis (`""`, `{}`, `[]`) pada `gr.State`/`gr.BrowserState` agar Gradio 6.32 tidak membocorkan fungsi inisialisasi internal ke `/gradio_api/mcp/`.
+  3. **Riwayat Chat Privat Per-Browser (`src/ui/chat_history.py` + `gr.BrowserState`) vs Query Global Checkpointer:** Memilih `gr.BrowserState` (*localStorage* terisolasi per browser, maks 30 sesi, dengan redaksi otomatis NIK/NPWP/API key sebelum disimpan) yang menyimpan pasangan transkrip + `thread_id` LangGraph. Pendekatan ini mencegah pengunjung publik melihat percakapan pengunjung lain (isolasi privasi 100%) sambil tetap memungkinkan pelanjutan memori multi-turn LangGraph dengan 1 klik.
+  4. **Hardening Keamanan 4 Lapis (`src/ui/rate_limiter.py`):** *Sliding-window IP rate limiter* (15 req/IP/jam kuota server demo; 60 req/IP/jam BYOK) dengan opsi `TRUST_PROXY_HEADERS=false` secara default agar tidak mudah di-spoof, `demo.queue(max_size=15, default_concurrency_limit=5)`, penyimpanan BYOK eksklusif di memori sesi tab `gr.State({})` (*zero-leak* ke disk/checkpoint/log), serta redaksi PII/secret melalui `safe_tracing_context()`.
+  5. **CI/CD Quality Gate 2-Job (`.github/workflows/eval_ci.yml`):** Memisahkan **Job 1** (`ruff` ketat + 110 unit/security/UI/API test tanpa `.env`, biaya LLM \$0) dari **Job 2** (`pytest -m langsmith` pada 13 kasus kritis `pajakai-golden-v1`), serta mengunci GitHub Actions pada runtime native **Node 24** (`actions/checkout@v6`, `astral-sh/setup-uv` pinned SHA `v10.4.0`).
+- **Konsekuensi:** Seluruh kanal (Web UI, REST/SSE API, & Remote MCP Server) berjalan harmonis dari satu *entrypoint* Uvicorn tanpa *build pipeline* frontend terpisah, terproteksi menyeluruh untuk demo publik, dan terjaga dari regresi kualitas lewat CI otomatis.
+
+---
+
+## ADR-007 (Direncanakan untuk Fase 5)
+
+- **ADR-007 (Fase 5):** Neon Free Postgres vs Supabase Free / SQLite lokal untuk *checkpointer* produksi & containerization non-root.

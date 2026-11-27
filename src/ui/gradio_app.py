@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import time
 import uuid
 from collections.abc import AsyncIterator, Callable
@@ -413,12 +412,13 @@ def _run_quick_december(
     zakat_tahunan: float,
     bulan_kerja: int,
 ) -> tuple[str, dict[str, Any]]:
+    """Jalankan kalkulator cepat Rekonsiliasi Desember dan kembalikan HTML Slip + JSON."""
     res = hitung_rekonsiliasi_desember(
-        bruto_tahunan=int(round(bruto_tahunan or 0)),
+        bruto_tahunan=round(bruto_tahunan or 0),
         status_ptkp=status_ptkp,
-        total_pph21_dipotong_jan_nov=int(round(dipotong_jan_nov or 0)),
-        iuran_pensiun_tahunan=int(round(iuran_pensiun or 0)),
-        zakat_tahunan=int(round(zakat_tahunan or 0)),
+        total_pph21_dipotong_jan_nov=round(dipotong_jan_nov or 0),
+        iuran_pensiun_tahunan=round(iuran_pensiun or 0),
+        zakat_tahunan=round(zakat_tahunan or 0),
         jumlah_bulan_bekerja=int(bulan_kerja or 12),
     )
     if res.get("status") != "ok":
@@ -892,59 +892,58 @@ def create_gradio_blocks(
                 )
                 with gr.Tabs():
                     # Sub-Tab 2.1: TER Bulanan
-                    with gr.Tab("1. TER Bulanan (PP 58/2023)"):
-                        with gr.Row(equal_height=False):
-                            with gr.Column(scale=5, elem_classes=["pajakai-calc-card"]):
-                                gr.HTML(
-                                    "<div class='pajakai-section-label'>Preset Cepat Gaji</div>"
-                                )
-                                with gr.Row(elem_classes=["pajakai-preset-row"]):
-                                    ter_preset_btns: list[tuple[gr.Button, int]] = []
-                                    for lbl, amt in TER_SALARY_PRESETS:
-                                        btn = gr.Button(
-                                            lbl,
-                                            size="sm",
-                                            variant="secondary",
-                                            elem_classes=["pajakai-preset-btn"],
-                                        )
-                                        ter_preset_btns.append((btn, amt))
+                    with gr.Tab("1. TER Bulanan (PP 58/2023)"), gr.Row(equal_height=False):
+                        with gr.Column(scale=5, elem_classes=["pajakai-calc-card"]):
+                            gr.HTML(
+                                "<div class='pajakai-section-label'>Preset Cepat Gaji</div>"
+                            )
+                            with gr.Row(elem_classes=["pajakai-preset-row"]):
+                                ter_preset_btns: list[tuple[gr.Button, int]] = []
+                                for lbl, amt in TER_SALARY_PRESETS:
+                                    btn = gr.Button(
+                                        lbl,
+                                        size="sm",
+                                        variant="secondary",
+                                        elem_classes=["pajakai-preset-btn"],
+                                    )
+                                    ter_preset_btns.append((btn, amt))
 
-                                ter_gaji = gr.Number(
-                                    label="Gaji Bruto Teratur Bulanan (Rp)",
-                                    info="Nominal Rupiah tanpa titik (mis. 10000000)",
-                                    value=10_000_000,
-                                    minimum=0,
-                                    step=500_000,
-                                    precision=0,
-                                )
-                                ter_thr = gr.Number(
-                                    label="THR / Bonus Bulan Berjalan (Rp)",
-                                    info="Opsional — diisi 0 bila tidak ada bonus bulan ini",
-                                    value=0,
-                                    minimum=0,
-                                    step=500_000,
-                                    precision=0,
-                                )
-                                ter_ptkp = gr.Dropdown(
-                                    choices=PTKP_DROPDOWN_CHOICES,
-                                    value="TK/0",
-                                    label="Status PTKP & Kategori TER",
-                                    info="Menentukan Kategori TER (A, B, atau C) pada PP 58/2023",
-                                )
-                                ter_readout = gr.HTML(value=init_ter_readout)
-                                ter_btn = gr.Button("Hitung Ulang TER", variant="primary")
+                            ter_gaji = gr.Number(
+                                label="Gaji Bruto Teratur Bulanan (Rp)",
+                                info="Nominal Rupiah tanpa titik (mis. 10000000)",
+                                value=10_000_000,
+                                minimum=0,
+                                step=500_000,
+                                precision=0,
+                            )
+                            ter_thr = gr.Number(
+                                label="THR / Bonus Bulan Berjalan (Rp)",
+                                info="Opsional — diisi 0 bila tidak ada bonus bulan ini",
+                                value=0,
+                                minimum=0,
+                                step=500_000,
+                                precision=0,
+                            )
+                            ter_ptkp = gr.Dropdown(
+                                choices=PTKP_DROPDOWN_CHOICES,
+                                value="TK/0",
+                                label="Status PTKP & Kategori TER",
+                                info="Menentukan Kategori TER (A, B, atau C) pada PP 58/2023",
+                            )
+                            ter_readout = gr.HTML(value=init_ter_readout)
+                            ter_btn = gr.Button("Hitung Ulang TER", variant="primary")
 
-                            with gr.Column(scale=6):
-                                ter_slip = gr.HTML(value=init_ter_slip)
-                                ter_ask_ai_btn = gr.Button(
-                                    "💬 Tanyakan Rincian & Dasar Hukum ke AI →",
-                                    variant="secondary",
-                                    size="sm",
-                                )
-                                with gr.Accordion(
-                                    "🔍 Detail JSON Deterministik (Developer)", open=False
-                                ):
-                                    ter_json = gr.JSON(value=init_ter_json)
+                        with gr.Column(scale=6):
+                            ter_slip = gr.HTML(value=init_ter_slip)
+                            ter_ask_ai_btn = gr.Button(
+                                "💬 Tanyakan Rincian & Dasar Hukum ke AI →",
+                                variant="secondary",
+                                size="sm",
+                            )
+                            with gr.Accordion(
+                                "🔍 Detail JSON Deterministik (Developer)", open=False
+                            ):
+                                ter_json = gr.JSON(value=init_ter_json)
 
                     # Sub-Tab 2.2: Cek Kelayakan DTP 2026
                     with gr.Tab("2. Insentif DTP 2026 (PMK 105/2025)"):
@@ -1025,70 +1024,69 @@ def create_gradio_blocks(
                             )
 
                     # Sub-Tab 2.3: Rekonsiliasi Desember
-                    with gr.Tab("3. Rekonsiliasi Desember (Pasal 17)"):
-                        with gr.Row(equal_height=False):
-                            with gr.Column(scale=5, elem_classes=["pajakai-calc-card"]):
-                                dec_bruto = gr.Number(
-                                    label="Total Penghasilan Bruto Setahun (Rp)",
-                                    info="Akumulasi gaji, tunjangan, & THR selama setahun",
-                                    value=240_000_000,
+                    with gr.Tab("3. Rekonsiliasi Desember (Pasal 17)"), gr.Row(equal_height=False):
+                        with gr.Column(scale=5, elem_classes=["pajakai-calc-card"]):
+                            dec_bruto = gr.Number(
+                                label="Total Penghasilan Bruto Setahun (Rp)",
+                                info="Akumulasi gaji, tunjangan, & THR selama setahun",
+                                value=240_000_000,
+                                minimum=0,
+                                step=5_000_000,
+                                precision=0,
+                            )
+                            dec_ptkp = gr.Dropdown(
+                                choices=PTKP_DROPDOWN_CHOICES,
+                                value="K/1",
+                                label="Status PTKP",
+                            )
+                            dec_jannov = gr.Number(
+                                label="Total PPh 21 Dipotong Jan–Nov (Rp)",
+                                info="Akumulasi potongan TER pada slip gaji Jan s.d. Nov",
+                                value=17_600_000,
+                                minimum=0,
+                                step=500_000,
+                                precision=0,
+                            )
+                            with gr.Row():
+                                dec_pensiun = gr.Number(
+                                    label="Iuran Pensiun/THT Setahun (Rp)",
+                                    value=3_600_000,
                                     minimum=0,
-                                    step=5_000_000,
+                                    step=200_000,
                                     precision=0,
                                 )
-                                dec_ptkp = gr.Dropdown(
-                                    choices=PTKP_DROPDOWN_CHOICES,
-                                    value="K/1",
-                                    label="Status PTKP",
-                                )
-                                dec_jannov = gr.Number(
-                                    label="Total PPh 21 Dipotong Jan–Nov (Rp)",
-                                    info="Akumulasi potongan TER pada slip gaji Jan s.d. Nov",
-                                    value=17_600_000,
+                                dec_zakat = gr.Number(
+                                    label="Zakat Wajib Setahun (Rp)",
+                                    value=0,
                                     minimum=0,
-                                    step=500_000,
+                                    step=200_000,
                                     precision=0,
                                 )
-                                with gr.Row():
-                                    dec_pensiun = gr.Number(
-                                        label="Iuran Pensiun/THT Setahun (Rp)",
-                                        value=3_600_000,
-                                        minimum=0,
-                                        step=200_000,
-                                        precision=0,
-                                    )
-                                    dec_zakat = gr.Number(
-                                        label="Zakat Wajib Setahun (Rp)",
-                                        value=0,
-                                        minimum=0,
-                                        step=200_000,
-                                        precision=0,
-                                    )
-                                dec_bulan = gr.Slider(
-                                    minimum=1,
-                                    maximum=12,
-                                    step=1,
-                                    value=12,
-                                    label="Jumlah Bulan Bekerja pada Tahun Pajak",
-                                    info="Mempengaruhi plafon Biaya Jabatan (maks Rp 500 rb/bulan)",
-                                )
-                                dec_readout = gr.HTML(value=init_dec_readout)
-                                dec_btn = gr.Button(
-                                    "Hitung Rekonsiliasi Desember",
-                                    variant="primary",
-                                )
+                            dec_bulan = gr.Slider(
+                                minimum=1,
+                                maximum=12,
+                                step=1,
+                                value=12,
+                                label="Jumlah Bulan Bekerja pada Tahun Pajak",
+                                info="Mempengaruhi plafon Biaya Jabatan (maks Rp 500 rb/bulan)",
+                            )
+                            dec_readout = gr.HTML(value=init_dec_readout)
+                            dec_btn = gr.Button(
+                                "Hitung Rekonsiliasi Desember",
+                                variant="primary",
+                            )
 
-                            with gr.Column(scale=6):
-                                dec_slip = gr.HTML(value=init_dec_slip)
-                                dec_ask_ai_btn = gr.Button(
-                                    "💬 Tanyakan Penjelasan Rekonsiliasi ke AI →",
-                                    variant="secondary",
-                                    size="sm",
-                                )
-                                with gr.Accordion(
-                                    "🔍 Detail JSON & Lapisan Pasal 17 (Developer)", open=False
-                                ):
-                                    dec_json = gr.JSON(value=init_dec_json)
+                        with gr.Column(scale=6):
+                            dec_slip = gr.HTML(value=init_dec_slip)
+                            dec_ask_ai_btn = gr.Button(
+                                "💬 Tanyakan Penjelasan Rekonsiliasi ke AI →",
+                                variant="secondary",
+                                size="sm",
+                            )
+                            with gr.Accordion(
+                                "🔍 Detail JSON & Lapisan Pasal 17 (Developer)", open=False
+                            ):
+                                dec_json = gr.JSON(value=init_dec_json)
 
         # === Event Bindings (100% Callback Internal UI Bertanda api_visibility="private") ===
         chat_inputs = [
@@ -1349,4 +1347,4 @@ def create_gradio_blocks(
     return demo
 
 
-__all__ = ["CUSTOM_CSS", "EXAMPLE_PROMPTS", "create_gradio_blocks", "json"]
+__all__ = ["CUSTOM_CSS", "EXAMPLE_PROMPTS", "create_gradio_blocks"]

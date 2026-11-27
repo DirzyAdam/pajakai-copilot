@@ -153,7 +153,7 @@ def build_sqlite_db(
 
         counts = {}
         for table in ("ptkp_reference", "ter_rates", "pasal17_brackets", "klu_dtp_2026"):
-            cur = conn.execute(f"SELECT COUNT(*) FROM {table};")  # noqa: S608
+            cur = conn.execute(f"SELECT COUNT(*) FROM {table};")
             counts[table] = int(cur.fetchone()[0])
     finally:
         conn.close()
@@ -163,6 +163,7 @@ def build_sqlite_db(
 
 
 def main() -> None:
+    """Entrypoint CLI untuk membangun ulang database SQLite data/pajak.db."""
     counts = build_sqlite_db()
     print("Database SQLite berhasil dibangun di data/pajak.db:")
     for table, count in counts.items():

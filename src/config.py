@@ -45,6 +45,7 @@ class _GeminiRateLimitCircuitCallback(BaseCallbackHandler):
     """Callback ringan untuk mendeteksi 429 pada primary Gemini sebelum fallback dijalankan."""
 
     def on_llm_error(self, error: BaseException, **kwargs: Any) -> Any:
+        """Aktifkan circuit breaker bila respons Google GenAI mengembalikan error 429/kuota."""
         msg = str(error).upper()
         if "429" in msg or "RESOURCE_EXHAUSTED" in msg or "SPENDING CAP" in msg:
             trip_gemini_circuit_breaker()

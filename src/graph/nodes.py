@@ -580,20 +580,21 @@ async def code_delegation_node(state: PajakAgentState, config: RunnableConfig) -
         }
 
     # Graceful degradation jika konversi valas gagal
-    if decision.needs_fx_conversion:
-        if fx_info is None or not fx_info.success or fx_info.amount_idr is None:
-            return {
-                "calculation_result": {
-                    "status": "fx_unavailable",
-                    "error_message": fx_info.error_message if fx_info else "Kurs tidak tersedia.",
-                    "fallback_instruction": (
-                        fx_info.fallback_instruction
-                        if fx_info and fx_info.fallback_instruction
-                        else "Mohon masukkan kurs manual ke IDR untuk melanjutkan simulasi."
-                    ),
-                },
-                "node_trajectory": ["code_delegation_node"],
-            }
+    if decision.needs_fx_conversion and (
+        fx_info is None or not fx_info.success or fx_info.amount_idr is None
+    ):
+        return {
+            "calculation_result": {
+                "status": "fx_unavailable",
+                "error_message": fx_info.error_message if fx_info else "Kurs tidak tersedia.",
+                "fallback_instruction": (
+                    fx_info.fallback_instruction
+                    if fx_info and fx_info.fallback_instruction
+                    else "Mohon masukkan kurs manual ke IDR untuk melanjutkan simulasi."
+                ),
+            },
+            "node_trajectory": ["code_delegation_node"],
+        }
 
     try:
         if decision.intent == "dtp_eligibility":

@@ -323,6 +323,7 @@ def extract_klu_dtp_2026_rows() -> list[tuple[str, str, str, int, str]]:
 
 
 def write_csv(path: Path, header: list[str], rows: list[tuple]) -> None:
+    """Tulis satu berkas CSV seed berencoding UTF-8 beserta header kolomnya."""
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", encoding="utf-8", newline="") as fh:
         writer = csv.writer(fh)
@@ -331,6 +332,7 @@ def write_csv(path: Path, header: list[str], rows: list[tuple]) -> None:
 
 
 def main() -> None:
+    """Entrypoint CLI untuk mengekstrak seluruh 4 berkas CSV regulasi ke data/seed_csv/."""
     ter_rows = build_and_validate_ter_rows()
     klu_rows = extract_klu_dtp_2026_rows()
 

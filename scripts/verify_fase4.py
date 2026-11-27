@@ -181,26 +181,28 @@ async def _check_live_server_and_mcp() -> bool:
 
         async def _probe_mcp() -> None:
             nonlocal tool_names, call_ok, call_preview
-            async with streamablehttp_client(mcp_url) as (read_stream, write_stream, _):
-                async with ClientSession(read_stream, write_stream) as session:
-                    await session.initialize()
-                    tools_result = await session.list_tools()
-                    tool_names = sorted(t.name for t in tools_result.tools)
+            async with (
+                streamablehttp_client(mcp_url) as (read_stream, write_stream, _),
+                ClientSession(read_stream, write_stream) as session,
+            ):
+                await session.initialize()
+                tools_result = await session.list_tools()
+                tool_names = sorted(t.name for t in tools_result.tools)
 
-                    ter_tool_name = next(
-                        (n for n in tool_names if "hitung_pph21_ter" in n),
-                        None,
+                ter_tool_name = next(
+                    (n for n in tool_names if "hitung_pph21_ter" in n),
+                    None,
+                )
+                if ter_tool_name:
+                    call_res: Any = await session.call_tool(
+                        ter_tool_name,
+                        arguments={"gaji_bruto": 10_000_000, "status_ptkp": "TK/0"},
                     )
-                    if ter_tool_name:
-                        call_res: Any = await session.call_tool(
-                            ter_tool_name,
-                            arguments={"gaji_bruto": 10_000_000, "status_ptkp": "TK/0"},
-                        )
-                        raw_txt = " ".join(
-                            getattr(c, "text", str(c)) for c in (call_res.content or [])
-                        )
-                        call_ok = "200000" in raw_txt
-                        call_preview = raw_txt[:100]
+                    raw_txt = " ".join(
+                        getattr(c, "text", str(c)) for c in (call_res.content or [])
+                    )
+                    call_ok = "200000" in raw_txt
+                    call_preview = raw_txt[:100]
 
         await asyncio.wait_for(_probe_mcp(), timeout=15.0)
         mcp_ok = len(tool_names) >= 4 and call_ok
@@ -221,6 +223,7 @@ async def _check_live_server_and_mcp() -> bool:
 
 
 def main(*, check_live: bool = False) -> int:
+    """Entrypoint CLI audit Exit Gate Fase 4 (lokal & live server + MCP handshake)."""
     print("=== Audit Exit Gate Fase 4: PajakAI Copilot ===\n")
     ok = _check_offline()
     if check_live:
