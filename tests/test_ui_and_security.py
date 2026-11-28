@@ -579,6 +579,23 @@ class TestMCPToolsAndQuickCalculators:
         assert bs_a[0].secret == bs_b[0].secret
         assert bs_a[0].secret == "pajakai-copilot-history-secret-v1"
 
+        # Verifikasi aturan CSS push-layout sidebar bebas overlap & composer tidak auto-scroll
+        from src.ui.theme import LAYOUT_HEAD_HTML
+
+        assert "--pajakai-sidebar-w:" in LAYOUT_HEAD_HTML
+        assert ".sidebar-parent:has(.sidebar.open:not(.right))" in LAYOUT_HEAD_HTML
+        assert "padding-left: var(--pajakai-sidebar-w) !important;" in LAYOUT_HEAD_HTML
+        assert "@media (max-width: 1120px)" in LAYOUT_HEAD_HTML
+        assert "@media (max-width: 719px)" in LAYOUT_HEAD_HTML
+        assert "100vw" not in LAYOUT_HEAD_HTML
+        composers = [
+            c
+            for c in blocks_a.blocks.values()
+            if isinstance(c, gr.Textbox) and "pajakai-composer" in (c.elem_classes or [])
+        ]
+        assert len(composers) == 1
+        assert composers[0].autofocus is False
+
         # Pastikan _build_history_panel_updates terikat pada demo.load DAN sessions_state.change
         history_fns = [
             fn

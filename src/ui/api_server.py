@@ -39,7 +39,7 @@ from src.ui.rate_limiter import (
     build_api_key_overrides,
     extract_client_ip,
 )
-from src.ui.theme import CUSTOM_CSS, build_pajakai_theme
+from src.ui.theme import CUSTOM_CSS, LAYOUT_HEAD_HTML, build_pajakai_theme
 
 logger = logging.getLogger(__name__)
 
@@ -586,6 +586,7 @@ def create_app(
             mcp_server=True,
             theme=build_pajakai_theme(),
             css=CUSTOM_CSS,
+            head=LAYOUT_HEAD_HTML,
             footer_links=[
                 {"label": "Swagger API (/docs)", "url": "/docs"},
                 {"label": "Health Check (/health)", "url": "/health"},

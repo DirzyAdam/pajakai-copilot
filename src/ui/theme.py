@@ -127,14 +127,118 @@ CHAT_WELCOME_PLACEHOLDER_HTML = """
 </div>
 """
 
-CUSTOM_CSS = """
-/* === Container & Layout Utama === */
-.gradio-container {
-    max-width: 1180px !important;
-    margin: 0 auto !important;
-    padding: 12px 20px 28px !important;
+LAYOUT_HEAD_HTML = """
+<style id="pajakai-layout-css">
+/* === Tata Letak Push-Sidebar Responsif di <head> (Bebas Bug Scoping @media Gradio 6) === */
+:root {
+    --pajakai-sidebar-w: 300px;
 }
+body .gradio-container {
+    max-width: 100% !important;
+    width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    box-sizing: border-box !important;
+    overflow-x: clip !important;
+}
+body .gradio-container > .main,
+body .gradio-container > .main.fillable {
+    max-width: 100% !important;
+    width: 100% !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    box-sizing: border-box !important;
+}
+body .gradio-container .sidebar:not(.right) {
+    width: var(--pajakai-sidebar-w) !important;
+    left: calc(var(--pajakai-sidebar-w) * -1) !important;
+    border-right: 1px solid var(--border-color-primary) !important;
+    box-sizing: border-box !important;
+}
+body .gradio-container .sidebar.open:not(.right) .toggle-button {
+    right: 10px !important;
+    top: 10px !important;
+    border-radius: 8px !important;
+    border: 1px solid var(--border-color-primary) !important;
+    box-shadow: 0 2px 6px rgba(15, 23, 42, 0.08) !important;
+}
+body .gradio-container .sidebar .sidebar-content {
+    padding: 16px 14px 22px !important;
+    overflow-x: hidden !important;
+    box-sizing: border-box !important;
+}
+body .gradio-container .sidebar .label-wrap {
+    white-space: normal !important;
+    text-align: left !important;
+    align-items: center !important;
+    gap: 6px !important;
+    overflow: hidden !important;
+}
+body .gradio-container .sidebar .label-wrap span {
+    overflow-wrap: anywhere !important;
+    line-height: 1.35 !important;
+}
+body .gradio-container .sidebar .block {
+    overflow-x: hidden !important;
+}
+body .gradio-container .sidebar-parent {
+    width: 100% !important;
+    box-sizing: border-box !important;
+    padding-left: 0 !important;
+    padding-right: 0 !important;
+}
+body .gradio-container .sidebar-parent:has(.sidebar.open:not(.right)) {
+    padding-left: var(--pajakai-sidebar-w) !important;
+    padding-right: 0 !important;
+}
+body .gradio-container .sidebar-parent > main.contain {
+    flex: 1 1 auto !important;
+    min-width: 0 !important;
+    width: 100% !important;
+    max-width: 1140px !important;
+    margin: 0 auto !important;
+    padding: 14px 24px 28px !important;
+    box-sizing: border-box !important;
+}
+body .gradio-container .sidebar-parent:not(:has(.sidebar.open:not(.right))) > main.contain {
+    padding-left: 44px !important;
+}
+body .gradio-container .sidebar-parent > main.contain > .column {
+    min-width: 0 !important;
+    width: 100% !important;
+}
+@media (max-width: 1120px) {
+    :root {
+        --pajakai-sidebar-w: 264px;
+    }
+    body .gradio-container .sidebar-parent > main.contain {
+        padding: 12px 16px 24px !important;
+    }
+    body .gradio-container .sidebar-parent:not(:has(.sidebar.open:not(.right))) > main.contain {
+        padding-left: 42px !important;
+    }
+}
+@media (max-width: 719px) {
+    :root {
+        --pajakai-sidebar-w: min(296px, 84vw);
+    }
+    body .gradio-container .sidebar-parent,
+    body .gradio-container .sidebar-parent:has(.sidebar.open:not(.right)) {
+        padding-left: 0 !important;
+        padding-right: 0 !important;
+    }
+    body .gradio-container .sidebar.open:not(.right) {
+        box-shadow: 10px 0 32px rgba(15, 23, 42, 0.28) !important;
+    }
+    body .gradio-container .sidebar-parent > main.contain,
+    body .gradio-container .sidebar-parent:not(:has(.sidebar.open:not(.right))) > main.contain {
+        padding: 10px 12px 20px 38px !important;
+    }
+}
+</style>
+"""
 
+CUSTOM_CSS = """
 /* === Hero Bar Ramping === */
 .pajakai-hero-row {
     align-items: center !important;
@@ -263,17 +367,29 @@ CUSTOM_CSS = """
     border: 1px solid var(--border-color-primary) !important;
     box-shadow: 0 2px 12px rgba(15, 23, 42, 0.04) !important;
 }
+.pajakai-chatbot .placeholder-content {
+    height: auto !important;
+    min-height: 100% !important;
+    justify-content: center !important;
+    padding: 14px 16px !important;
+    box-sizing: border-box !important;
+    overflow-x: hidden !important;
+}
+.pajakai-chatbot .placeholder {
+    height: auto !important;
+    flex-grow: 0 !important;
+}
 .pajakai-welcome {
     text-align: center;
     max-width: 640px;
-    margin: 10px auto 6px;
-    padding: 12px 16px;
+    margin: 2px auto 6px;
+    padding: 4px 8px;
 }
 .pajakai-welcome-icon {
-    width: 52px;
-    height: 52px;
-    margin: 0 auto 12px;
-    border-radius: 14px;
+    width: 44px;
+    height: 44px;
+    margin: 0 auto 8px;
+    border-radius: 12px;
     background: rgba(16, 185, 129, 0.12);
     border: 1px solid rgba(16, 185, 129, 0.25);
     color: #059669;
@@ -285,51 +401,65 @@ CUSTOM_CSS = """
     color: #34d399;
 }
 .pajakai-welcome-title {
-    margin: 0 0 6px !important;
-    font-size: 1.25rem !important;
+    margin: 0 0 4px !important;
+    font-size: 1.18rem !important;
     font-weight: 700 !important;
     letter-spacing: -0.02em;
     color: var(--body-text-color);
 }
 .pajakai-welcome-sub {
-    margin: 0 0 12px !important;
-    font-size: 0.88rem;
+    margin: 0 0 10px !important;
+    font-size: 0.85rem;
     color: var(--body-text-color-subdued);
-    line-height: 1.5;
+    line-height: 1.48;
 }
 .pajakai-cap-row {
     display: flex;
     flex-wrap: wrap;
     justify-content: center;
     gap: 6px;
-    margin-bottom: 10px;
+    margin-bottom: 8px;
 }
 .pajakai-cap {
-    font-size: 0.76rem;
+    font-size: 0.75rem;
     font-weight: 500;
-    padding: 4px 10px;
+    padding: 3px 9px;
     border-radius: 999px;
     background: var(--background-fill-secondary);
     border: 1px solid var(--border-color-primary);
     color: var(--body-text-color);
 }
 .pajakai-welcome-cue {
-    font-size: 0.78rem;
+    font-size: 0.77rem;
     color: var(--body-text-color-subdued);
-    margin-top: 4px;
+    margin-top: 2px;
 }
 .pajakai-chatbot .examples {
-    max-width: 780px !important;
-    margin: 4px auto 12px !important;
+    display: grid !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 10px !important;
+    width: 100% !important;
+    max-width: 760px !important;
+    margin: 6px auto 6px !important;
+    padding: 4px 0 !important;
+    box-sizing: border-box !important;
+    overflow-x: hidden !important;
 }
 .pajakai-chatbot .example {
     border-radius: 12px !important;
     border: 1px solid var(--border-color-primary) !important;
     background: var(--background-fill-primary) !important;
-    padding: 10px 14px !important;
+    padding: 10px 12px !important;
+    min-width: 0 !important;
+    width: 100% !important;
+    box-sizing: border-box !important;
     text-align: left !important;
-    line-height: 1.45 !important;
+    line-height: 1.42 !important;
     transition: border-color 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease !important;
+}
+.pajakai-chatbot .example-text {
+    white-space: normal !important;
+    overflow-wrap: anywhere !important;
 }
 .pajakai-chatbot .example:hover {
     border-color: #10b981 !important;
@@ -770,6 +900,7 @@ CUSTOM_CSS = """
     font-size: 0.96rem;
     font-weight: 700;
     margin-bottom: 2px;
+    padding-right: 34px;
     color: var(--body-text-color);
 }
 .pajakai-sidebar-sub {
@@ -827,10 +958,13 @@ CUSTOM_CSS = """
     display: none !important;
 }
 
-@media (max-width: 768px) {
-    .gradio-container {
-        padding: 8px 12px 20px !important;
+@media (max-width: 900px) {
+    .pajakai-chatbot .examples {
+        grid-template-columns: 1fr !important;
     }
+}
+
+@media (max-width: 719px) {
     .pajakai-kpi-grid,
     .pajakai-kpi-grid.cols-3 {
         grid-template-columns: 1fr;

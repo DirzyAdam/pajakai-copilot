@@ -847,7 +847,7 @@ def create_gradio_blocks(
         )
 
         # === Sidebar Kiri (Riwayat Chat Per-Browser + BYOK + Integrasi MCP) ===
-        with gr.Sidebar(open=True, width=320, position="left"):
+        with gr.Sidebar(open=True, width=300, position="left"):
             gr.HTML(
                 "<div class='pajakai-sidebar-title'>💬 Riwayat &amp; Pengaturan</div>"
                 "<div class='pajakai-sidebar-sub'>"
@@ -949,8 +949,8 @@ def create_gradio_blocks(
                 chatbot = gr.Chatbot(
                     show_label=False,
                     layout="panel",
-                    height="56vh",
-                    min_height=450,
+                    height="58vh",
+                    min_height=460,
                     max_height=760,
                     autoscroll=True,
                     group_consecutive_messages=True,
@@ -967,7 +967,7 @@ def create_gradio_blocks(
                     container=False,
                     lines=1,
                     max_lines=5,
-                    autofocus=True,
+                    autofocus=False,
                     submit_btn=True,
                     stop_btn=True,
                     elem_classes=["pajakai-composer"],
