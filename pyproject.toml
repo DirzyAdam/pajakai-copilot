@@ -10,6 +10,7 @@ keywords = [
     "langgraph",
     "langsmith",
     "hybrid-rag",
+    "pgvector",
     "mcp-server",
     "fastapi",
     "gradio",
@@ -20,7 +21,6 @@ requires-python = ">=3.12,<3.13"
 dependencies = [
     # Orkestrasi AI & Provider LLM (Gemini + Groq)
     "langchain>=0.3.20",
-    "langchain-text-splitters>=0.3.7",
     "langchain-google-genai>=2.1.0",
     "langchain-groq>=0.3.0",
     "langgraph>=0.4.0",
@@ -28,10 +28,8 @@ dependencies = [
     "langgraph-checkpoint-postgres>=2.0.0",
     "psycopg[binary,pool]>=3.2.0",
     # RAG (Unified Neon pgvector + FTS Indonesia) & Keamanan SQL
-    "pymupdf>=1.25.0",
     "pysastrawi>=1.2.0",
     "sqlglot>=26.0.0",
-    "sqlalchemy>=2.0.38",
     # Backend, UI & HTTP Resilience
     "fastapi>=0.115.0",
     "uvicorn[standard]>=0.34.0",
@@ -53,6 +51,10 @@ Repository = "https://github.com/DirzyAdam/pajakai-copilot"
 
 [dependency-groups]
 dev = [
+    # Ingesti korpus PDF offline (hanya dipakai di lokal/CI, tidak dibundel di Docker produksi)
+    "pymupdf>=1.25.0",
+    "langchain-text-splitters>=0.3.7",
+    # Evaluasi & pengujian otomatis
     "openevals>=0.1.0",
     "agentevals>=0.0.7",
     "pytest>=8.3.0",

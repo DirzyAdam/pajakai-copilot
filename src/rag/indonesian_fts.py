@@ -1,4 +1,4 @@
-"""Normalizer & Stemmer Bahasa Indonesia (Solusi 1) untuk Postgres FTS & BM25 Lokal."""
+"""Normalizer & Stemmer Bahasa Indonesia (PySastrawi) untuk Postgres FTS & BM25 Lokal."""
 
 from __future__ import annotations
 

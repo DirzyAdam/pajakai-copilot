@@ -21,7 +21,6 @@ REQUIRED_PROMPT_SECTIONS: tuple[str, ...] = (
 
 AVAILABLE_PROMPTS: tuple[str, ...] = (
     "router",
-    "sql_generator",
     "synthesizer",
     "reflector",
 )

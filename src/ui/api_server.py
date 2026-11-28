@@ -18,6 +18,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from src.config import Settings, get_settings
+from src.graph.state import RESET_SENTINEL
 from src.graph.workflow import (
     build_pajak_graph,
     open_checkpointer,
@@ -68,6 +69,7 @@ class _SecurityHardeningMiddleware:
         self._mcp_limiter = mcp_burst_limiter
 
     def _security_headers(self, path: str) -> list[tuple[bytes, bytes]]:
+        """Susun daftar header keamanan OWASP (+ HSTS produksi & no-store pada /api/v1/*)."""
         headers: list[tuple[bytes, bytes]] = [
             (b"x-content-type-options", b"nosniff"),
             (b"x-frame-options", b"DENY"),
@@ -172,6 +174,7 @@ class _SecurityHardeningMiddleware:
         response_started = False
 
         async def _send_with_security_headers(message: dict[str, Any]) -> None:
+            """Suntikkan header keamanan OWASP pada respons awal ASGI tanpa menimpa header ada."""
             nonlocal response_started
             if message.get("type") == "http.response.start":
                 response_started = True
@@ -262,6 +265,7 @@ def create_app(
 
     @asynccontextmanager
     async def _lifespan(application: FastAPI) -> AsyncIterator[None]:
+        """Kelola siklus hidup checkpointer, kompilasi StateGraph, dan graceful close pool Neon."""
         if custom_graph is not None:
             application.state.checkpointer = None
             application.state.checkpointer_backend = "custom"
@@ -437,7 +441,16 @@ def create_app(
         x_groq_api_key: str | None = Header(default=None, include_in_schema=False),
     ) -> Any:
         """Jalankan satu giliran konsultasi PajakAI Copilot (mendukung JSON maupun SSE)."""
+        has_raw_byok = bool((x_google_api_key or "").strip() or (x_groq_api_key or "").strip())
         overrides = build_api_key_overrides(x_google_api_key, x_groq_api_key)
+        if has_raw_byok and overrides is None:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    "Format header BYOK tidak valid. Gunakan kunci Google AI Studio berawalan "
+                    "'AIza...' atau kunci Groq berawalan 'gsk_...'."
+                ),
+            )
         quota = (
             settings.byok_rate_limit_per_ip_per_hour
             if overrides
@@ -479,6 +492,7 @@ def create_app(
         if body.stream:
 
             async def _sse_generator() -> AsyncIterator[str]:
+                """Stream event status LangGraph v2, ringkasan final JSON, dan sentinel [DONE]."""
                 final_ans = ""
                 intent_val: str | None = None
                 calc_val: dict[str, Any] | None = None
@@ -499,9 +513,16 @@ def create_app(
                             yield f"data: {frame}\n\n"
                         elif ctype == "updates" and isinstance(data, dict):
                             for node_name, upd in data.items():
-                                traj.append(node_name)
                                 if not isinstance(upd, dict):
+                                    traj.append(node_name)
                                     continue
+                                upd_traj = upd.get("node_trajectory")
+                                if isinstance(upd_traj, list) and upd_traj:
+                                    traj.extend(
+                                        str(n) for n in upd_traj if n and n != RESET_SENTINEL
+                                    )
+                                else:
+                                    traj.append(node_name)
                                 if upd.get("router_decision") is not None:
                                     intent_val = getattr(
                                         upd["router_decision"], "intent", intent_val

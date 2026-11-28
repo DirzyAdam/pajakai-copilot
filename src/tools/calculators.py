@@ -31,7 +31,13 @@ class TaxValidationError(ValueError):
     """Dilempar ketika parameter input kalkulasi pajak tidak valid secara hukum/domain."""
 
 
+def _format_rp_id(amount: int) -> str:
+    """Format nominal Rupiah integer dengan pemisah ribuan titik khas Indonesia."""
+    return f"Rp {abs(int(amount)):,}".replace(",", ".")
+
+
 def _to_non_negative_int_rupiah(value: int | float, field_name: str) -> int:
+    """Validasi nominal angka terbatas non-negatif lalu bulatkan ke bawah ke Rupiah utuh."""
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise TaxValidationError(f"Field '{field_name}' wajib berupa angka non-negatif.")
     if not math.isfinite(value):
@@ -47,6 +53,7 @@ def _to_non_negative_int_rupiah(value: int | float, field_name: str) -> int:
 
 
 def _resolve_ptkp(status_ptkp: str, *, db_path: Path | None = None) -> dict:
+    """Normalisasi dan verifikasi kode status PTKP terhadap tabel ptkp_reference."""
     if not status_ptkp or not isinstance(status_ptkp, str):
         raise TaxValidationError(
             f"Status PTKP wajib diisi dengan salah satu kode resmi: {', '.join(VALID_PTKP_CODES)}."
@@ -209,13 +216,13 @@ def calculate_pph21_december_reconciliation(
     if pph21_desember > 0:
         status_rekonsiliasi = "kurang_bayar"
         catatan = (
-            f"Terdapat PPh 21 kurang potong sebesar Rp {pph21_desember:,} yang wajib "
+            f"Terdapat PPh 21 kurang potong sebesar {_format_rp_id(pph21_desember)} yang wajib "
             "dipotong pada Masa Pajak Desember."
         )
     elif pph21_desember < 0:
         status_rekonsiliasi = "lebih_bayar"
         catatan = (
-            f"Terdapat PPh 21 lebih potong sebesar Rp {abs(pph21_desember):,} yang wajib "
+            f"Terdapat PPh 21 lebih potong sebesar {_format_rp_id(pph21_desember)} yang wajib "
             "dikembalikan oleh pemberi kerja kepada pegawai paling lambat akhir bulan "
             "berikutnya (PMK 168/2023 Pasal 21)."
         )
@@ -295,7 +302,7 @@ def evaluate_dtp_2026_eligibility(
         alasan = (
             f"LAYAK: Kode KLU {normalized_klu} ({klu_row['nama_sektor']}) terdaftar pada "
             "Lampiran huruf A PMK 105/2025 dan penghasilan bruto tetap & teratur "
-            f"(Rp {bruto_tetap:,}) tidak melebihi batas Rp 10.000.000."
+            f"({_format_rp_id(bruto_tetap)}) tidak melebihi batas Rp 10.000.000."
         )
     else:
         pph_dtp = 0
@@ -309,7 +316,7 @@ def evaluate_dtp_2026_eligibility(
             )
         if not is_salary_eligible:
             reasons.append(
-                f"penghasilan bruto tetap & teratur (Rp {bruto_tetap:,}) "
+                f"penghasilan bruto tetap & teratur ({_format_rp_id(bruto_tetap)}) "
                 "melebihi batas maksimal Rp 10.000.000"
             )
         alasan = "TIDAK LAYAK: " + "; dan ".join(reasons) + "."

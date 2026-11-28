@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
 import re
+from decimal import Decimal
 from typing import Any
 
 from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, SystemMessage
@@ -432,6 +434,7 @@ async def clarify_node(state: PajakAgentState, config: RunnableConfig) -> dict[s
 
 
 def _build_legal_search_query(user_query: str, decision: RouterDecision | None) -> str:
+    """Perkaya kueri pencarian pasal regulasi dengan kata kunci hukum sesuai niat router."""
     if decision is None:
         return user_query
     if decision.intent == "dtp_eligibility":
@@ -451,6 +454,7 @@ async def _run_semantic_rag(
     state: PajakAgentState,
     node_name: str,
 ) -> dict[str, Any]:
+    """Eksekusi pencarian pasal regulasi pada thread pool agar event loop tetap responsif."""
     _emit_status(node_name, "Mencari pasal regulasi resmi (Hybrid pgvector + FTS)...")
     user_query = _get_latest_human_text(state.get("messages", []))
     decision = state.get("router_decision")
@@ -566,6 +570,21 @@ async def fx_api_node(state: PajakAgentState, config: RunnableConfig) -> dict[st
     }
 
 
+def _split_fx_income_idr(
+    gaji_bruto: float,
+    tunjangan_atau_thr: float,
+    fx_info: FXConversionResult,
+) -> tuple[int, int]:
+    """Pisahkan hasil konversi valas IDR ke bruto tetap vs THR/bonus secara presisi Decimal."""
+    total_idr = int(fx_info.amount_idr or 0)
+    if tunjangan_atau_thr <= 0 or fx_info.exchange_rate is None:
+        return total_idr, 0
+    bruto_tetap_idr = math.floor(Decimal(str(gaji_bruto)) * Decimal(str(fx_info.exchange_rate)))
+    bruto_tetap_idr = min(max(bruto_tetap_idr, 0), total_idr)
+    tidak_teratur_idr = max(0, total_idr - bruto_tetap_idr)
+    return bruto_tetap_idr, tidak_teratur_idr
+
+
 async def code_delegation_node(state: PajakAgentState, config: RunnableConfig) -> dict[str, Any]:
     """Node Code Delegation 100% Python murni (0 token LLM, 0% galat aritmetika)."""
     _emit_status("code_delegation_node", "Menghitung PPh 21 secara deterministik di Python...")
@@ -600,12 +619,17 @@ async def code_delegation_node(state: PajakAgentState, config: RunnableConfig) -
         if decision.intent == "dtp_eligibility":
             if params.gaji_bruto is None or params.status_ptkp is None or params.kode_klu is None:
                 raise TaxValidationError("Parameter DTP 2026 (gaji, PTKP, KLU) belum lengkap.")
-            bruto_tetap = (
-                fx_info.amount_idr
-                if (decision.needs_fx_conversion and fx_info and fx_info.amount_idr is not None)
-                else params.gaji_bruto
-            )
-            tidak_teratur = 0 if decision.needs_fx_conversion else params.tunjangan_atau_thr
+            if decision.needs_fx_conversion and fx_info and fx_info.amount_idr is not None:
+                bruto_tetap: int | float
+                tidak_teratur: int | float
+                bruto_tetap, tidak_teratur = _split_fx_income_idr(
+                    params.gaji_bruto,
+                    params.tunjangan_atau_thr,
+                    fx_info,
+                )
+            else:
+                bruto_tetap = params.gaji_bruto
+                tidak_teratur = params.tunjangan_atau_thr
             dtp_res = await asyncio.to_thread(
                 evaluate_dtp_2026_eligibility,
                 bruto_tetap,
@@ -646,8 +670,15 @@ async def code_delegation_node(state: PajakAgentState, config: RunnableConfig) -
             if params.status_ptkp is None:
                 raise TaxValidationError("Status PTKP wajib diisi.")
             if decision.needs_fx_conversion and fx_info and fx_info.amount_idr is not None:
-                bruto_idr: int | float = fx_info.amount_idr
-                thr_idr: int | float = 0
+                if params.gaji_bruto is None:
+                    raise TaxValidationError("Penghasilan bruto wajib diisi.")
+                bruto_idr: int | float
+                thr_idr: int | float
+                bruto_idr, thr_idr = _split_fx_income_idr(
+                    params.gaji_bruto,
+                    params.tunjangan_atau_thr,
+                    fx_info,
+                )
             else:
                 if params.gaji_bruto is None:
                     raise TaxValidationError("Penghasilan bruto wajib diisi.")
@@ -670,6 +701,7 @@ async def code_delegation_node(state: PajakAgentState, config: RunnableConfig) -
 
 
 def _build_synthesizer_payload(state: PajakAgentState) -> str:
+    """Rakit payload konteks terstruktur (kalkulasi, SQL, FX, & pasal) untuk synthesizer_node."""
     user_query = _get_latest_human_text(state.get("messages", []))
     decision = state.get("router_decision")
     fx_info = state.get("fx_rate_info")
@@ -734,6 +766,7 @@ def _number_appears_in_text(amount: int, text: str) -> bool:
 
 
 def _extract_primary_pph_amount(calc_result: dict[str, Any] | None) -> int | None:
+    """Ambil nominal PPh 21 utama dari output kalkulator Python sesuai jenis kalkulasinya."""
     if not calc_result or not isinstance(calc_result, dict):
         return None
     calc_type = calc_result.get("calc_type")

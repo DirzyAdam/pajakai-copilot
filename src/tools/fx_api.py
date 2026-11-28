@@ -58,6 +58,7 @@ async def _fetch_idr_rate_from_api(
     params = {"base": base_currency, "symbols": "IDR"}
 
     async def _single_request(http_client: httpx.AsyncClient) -> tuple[float, str]:
+        """Eksekusi satu panggilan HTTP GET ke Frankfurter API dan validasi kurs IDR."""
         resp = await http_client.get(FRANKFURTER_LATEST_URL, params=params)
         if resp.status_code == 429 or resp.status_code >= 500:
             raise _TransientFXError(f"Frankfurter API mengembalikan HTTP {resp.status_code}.")

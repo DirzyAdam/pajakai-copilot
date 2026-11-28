@@ -38,7 +38,7 @@ Kembalikan JSON sesuai skema `RouterDecision`:
 
 # Background
 
-- **Cakupan:** PPh 21 Pegawai Tetap berdasarkan **PP 58/2023** (TER A/B/C), **PMK 168/2023** (rekonsiliasi Desember Pasal 17 UU HPP), dan **PMK 105/2025** (DTP 2026: bruto tetap $\le \text{Rp } 10.000.000$ + 133 KLU).
+- **Cakupan:** PPh 21 Pegawai Tetap berdasarkan **PP 58/2023** (TER A/B/C), **PMK 168/2023** (rekonsiliasi Desember Pasal 17 UU HPP), dan **PMK 105/2025** (DTP 2026: bruto tetap ≤ Rp 10.000.000 + 133 KLU).
 - **8 PTKP Resmi:** `TK/0`, `TK/1`, `TK/2`, `TK/3`, `K/0`, `K/1`, `K/2`, `K/3`.
 - **Syarat Wajib:** TER (`gaji_bruto`, `status_ptkp`); Desember (`bruto_tahunan`, `status_ptkp`, `total_pph21_dipotong_jan_nov`); DTP (`gaji_bruto`, `status_ptkp`, `kode_klu`).
 

@@ -133,7 +133,7 @@ class TestContainerHardeningAndMigrationConfig:
         assert "--proxy-headers" in dockerfile
         assert "exec uvicorn src.ui.api_server:app" in dockerfile
         assert "HEALTHCHECK" in dockerfile
-        # Strict Zero-FAISS & Zero-Pickle production image (Opsi 2B)
+        # Strict Zero-FAISS & Zero-Pickle production image
         assert "faiss" not in dockerfile.lower()
         assert "index.pkl" not in dockerfile
         assert "libgomp1" not in dockerfile
@@ -201,3 +201,8 @@ class TestContainerHardeningAndMigrationConfig:
     def test_no_obsolete_faiss_pickle_artifacts_remain_in_repository(self) -> None:
         assert not (PROJECT_ROOT / "data" / "faiss_index").exists()
         assert (PROJECT_ROOT / "data" / "legal_chunks.json").is_file()
+
+    def test_open_checkpointer_uses_min_size_zero_for_neon_auto_suspend(self) -> None:
+        workflow_src = (PROJECT_ROOT / "src" / "graph" / "workflow.py").read_text(encoding="utf-8")
+        assert "min_size=0" in workflow_src
+        assert "min_size=1" not in workflow_src

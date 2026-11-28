@@ -178,7 +178,7 @@ async def open_checkpointer(
 
         async with AsyncConnectionPool(
             conninfo=db_url,
-            min_size=1,
+            min_size=0,
             max_size=5,
             open=False,
             max_idle=240.0,

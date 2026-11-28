@@ -70,7 +70,7 @@ def load_local_legal_chunks(chunks_path_str: str | None = None) -> list[dict[str
 
 @lru_cache(maxsize=2)
 def _build_local_bm25_corpus(chunks_path_str: str | None = None) -> dict[str, Any]:
-    """Bangun indeks Okapi BM25 di RAM menggunakan token Bahasa Indonesia ter-stem (Solusi 1)."""
+    """Bangun indeks Okapi BM25 di RAM menggunakan token Bahasa Indonesia ter-stem (PySastrawi)."""
     chunks = load_local_legal_chunks(chunks_path_str)
     doc_tokens: list[list[str]] = []
     doc_tfs: list[Counter[str]] = []

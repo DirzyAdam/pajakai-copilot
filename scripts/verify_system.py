@@ -61,7 +61,6 @@ REQUIRED_IMPORTS: tuple[str, ...] = (
     "pymupdf",
     "Sastrawi",
     "sqlglot",
-    "sqlalchemy",
     "fastapi",
     "uvicorn",
     "gradio",

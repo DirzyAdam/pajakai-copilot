@@ -42,7 +42,6 @@ from src.ui.rate_limiter import (
 from src.ui.theme import (
     CHAT_WELCOME_PLACEHOLDER_HTML,
     CHATBOT_LATEX_DELIMITERS,
-    CUSTOM_CSS,
     DISCLAIMER_STRIP_HTML,
     HERO_HEADER_HTML,
     NODE_DISPLAY_META,
@@ -118,10 +117,6 @@ DTP_SALARY_PRESETS: tuple[tuple[str, int], ...] = (
 logger = logging.getLogger(__name__)
 
 
-def _fmt_rp(val: int | float) -> str:
-    return format_idr(val)
-
-
 def _safe_title_label(raw_title: Any) -> str:
     """Bersihkan judul sesi dari markup HTML sebelum dirender di Markdown status sesi."""
     cleaned = str(raw_title or "Percakapan PPh 21").replace("\r", " ").replace("\n", " ").strip()
@@ -129,6 +124,7 @@ def _safe_title_label(raw_title: Any) -> str:
 
 
 def _format_ter_readout(gaji_bruto: float, thr: float) -> str:
+    """Bangun pita ringkasan HTML nominal gaji, THR, dan total bruto untuk Tab TER."""
     gaji_v = float(gaji_bruto or 0)
     thr_v = float(thr or 0)
     total_v = gaji_v + thr_v
@@ -142,6 +138,7 @@ def _format_ter_readout(gaji_bruto: float, thr: float) -> str:
 
 
 def _format_dtp_readout(gaji_tetap: float, thr: float, kode_klu: str) -> str:
+    """Bangun pita ringkasan HTML bruto tetap, THR, dan KLU (ter-escape XSS) untuk Tab DTP."""
     gaji_v = float(gaji_tetap or 0)
     thr_v = float(thr or 0)
     klu_clean = html.escape((kode_klu or "").strip() or "-")
@@ -160,6 +157,7 @@ def _format_dec_readout(
     dipotong_jan_nov: float,
     bulan_kerja: int,
 ) -> str:
+    """Bangun pita ringkasan HTML bruto setahun dan potongan Jan-Nov untuk Tab Desember."""
     bruto_v = float(bruto_tahunan or 0)
     jannov_v = float(dipotong_jan_nov or 0)
     bln = int(bulan_kerja or 12)
@@ -228,9 +226,18 @@ def _save_byok_session(
     google_key: str,
     groq_key: str,
 ) -> tuple[dict[str, str], str, str, str]:
-    """Simpan kunci BYOK hanya di memori gr.State sesi tab dan kosongkan kotak teks."""
+    """Simpan kunci BYOK hanya di memori gr.State sesi tab dan beri umpan balik format."""
+    has_raw_input = bool((google_key or "").strip() or (groq_key or "").strip())
     overrides = build_api_key_overrides(google_key, groq_key) or {}
     if not overrides:
+        if has_raw_input:
+            return (
+                {},
+                "",
+                "",
+                "⚠️ Format API key tidak valid (Google harus berawalan `AIza...`, Groq "
+                "berawalan `gsk_...`). Mode standar demo server tetap aktif.",
+            )
         return (
             {},
             "",
@@ -309,6 +316,15 @@ def _start_new_chat_with_history() -> tuple[Any, list[Any], str, str, Any]:
     return gr.Tabs(selected="tab_chat"), empty_hist, new_tid, sess_lbl, gr.update(value=None)
 
 
+def _restore_formatted_messages(session: dict[str, Any]) -> list[gr.ChatMessage]:
+    """Pulihkan pesan dari entri riwayat dan normalisasi ulang Markdown/LaTeX balasan asisten."""
+    restored = deserialize_chat_messages(session.get("messages", []))
+    for msg in restored:
+        if msg.role == "assistant" and not msg.metadata and isinstance(msg.content, str):
+            msg.content = format_markdown_for_ui(msg.content)
+    return restored
+
+
 def _select_history_session(
     selected_tid: str | None,
     sessions: Any,
@@ -322,10 +338,7 @@ def _select_history_session(
             str(uuid.uuid4()),
             "**Sesi Aktif:** Sesi baru",
         )
-    restored = deserialize_chat_messages(sess.get("messages", []))
-    for msg in restored:
-        if msg.role == "assistant" and not msg.metadata and isinstance(msg.content, str):
-            msg.content = format_markdown_for_ui(msg.content)
+    restored = _restore_formatted_messages(sess)
     tid = str(sess["thread_id"])
     title = _safe_title_label(sess.get("title"))
     return (
@@ -348,7 +361,7 @@ def _delete_active_session(
     if remaining:
         nxt = remaining[0]
         next_tid = str(nxt["thread_id"])
-        next_msgs = deserialize_chat_messages(nxt.get("messages", []))
+        next_msgs = _restore_formatted_messages(nxt)
         next_lbl = f"**Sesi Aktif:** `{next_tid[:8]}...` · {_safe_title_label(nxt.get('title'))}"
     else:
         next_msgs, next_tid, next_lbl = _reset_chat_session()
@@ -418,6 +431,7 @@ def _run_quick_dtp(
     status_ptkp: str,
     kode_klu: str,
 ) -> tuple[str, dict[str, Any]]:
+    """Jalankan kalkulator cepat kelayakan DTP 2026 dan kembalikan HTML Slip + JSON."""
     res = cek_kelayakan_dtp_2026(
         penghasilan_bruto_tetap=float(gaji_tetap or 0),
         status_ptkp=status_ptkp,
@@ -469,6 +483,7 @@ def _run_quick_december_panel(
     zakat_tahunan: float,
     bulan_kerja: int,
 ) -> tuple[str, str, dict[str, Any]]:
+    """Perbarui pita readout, kartu Slip Desember, dan payload JSON Tab Rekonsiliasi."""
     slip_html, res = _run_quick_december(
         bruto_tahunan,
         status_ptkp,
@@ -481,6 +496,7 @@ def _run_quick_december_panel(
 
 
 def _search_klu_table(keyword: str) -> list[list[Any]]:
+    """Cari baris direktori 133 kode KLU PMK 105/2025 di SQLite berdasarkan kata kunci."""
     kw = (keyword or "").strip()
     if not kw:
         sql_res = execute_safe_sql(
@@ -532,6 +548,7 @@ def _build_dtp_handoff_prompt(
     status_ptkp: str,
     kode_klu: str,
 ) -> str:
+    """Susun prompt handoff 1-klik dari Tab DTP 2026 ke Tab Konsultasi AI."""
     gaji_s = format_idr(float(gaji_tetap or 0))
     thr_v = float(thr or 0)
     thr_part = f" ditambah THR {format_idr(thr_v)}" if thr_v > 0 else ""
@@ -551,6 +568,7 @@ def _build_dec_handoff_prompt(
     zakat_tahunan: float,
     bulan_kerja: int,
 ) -> str:
+    """Susun prompt handoff 1-klik dari Tab Rekonsiliasi Desember ke Tab Konsultasi AI."""
     bruto_s = format_idr(float(bruto_tahunan or 0))
     jannov_s = format_idr(float(dipotong_jan_nov or 0))
     pensiun_s = format_idr(float(iuran_pensiun or 0))
@@ -569,6 +587,7 @@ def _handoff_ter_to_chat(
     thr: float,
     status_ptkp: str,
 ) -> tuple[Any, str]:
+    """Pindahkan fokus ke Tab Chat dengan prompt simulasi TER yang telah terisi."""
     return gr.Tabs(selected="tab_chat"), _build_ter_handoff_prompt(gaji_bruto, thr, status_ptkp)
 
 
@@ -578,6 +597,7 @@ def _handoff_dtp_to_chat(
     status_ptkp: str,
     kode_klu: str,
 ) -> tuple[Any, str]:
+    """Pindahkan fokus ke Tab Chat dengan prompt cek kelayakan DTP 2026 yang telah terisi."""
     return gr.Tabs(selected="tab_chat"), _build_dtp_handoff_prompt(
         gaji_tetap, thr, status_ptkp, kode_klu
     )
@@ -591,6 +611,7 @@ def _handoff_dec_to_chat(
     zakat_tahunan: float,
     bulan_kerja: int,
 ) -> tuple[Any, str]:
+    """Pindahkan fokus ke Tab Chat dengan prompt rekonsiliasi Desember yang telah terisi."""
     return gr.Tabs(selected="tab_chat"), _build_dec_handoff_prompt(
         bruto_tahunan,
         status_ptkp,
@@ -628,6 +649,7 @@ def create_gradio_blocks(
         sessions: Any,
         query: str,
     ) -> tuple[list[dict[str, Any]], list[Any], str, str, Any, Any, Any]:
+        """Hapus checkpoint server lalu hapus sesi aktif dari riwayat browser pengguna."""
         target_tid = (selected_radio_tid or active_tid or "").strip()
         if target_tid:
             await _purge_session_threads(graph_getter(), [target_tid])
@@ -637,6 +659,7 @@ def create_gradio_blocks(
         sessions: Any,
         active_tid: str,
     ) -> tuple[list[dict[str, Any]], list[Any], str, str, Any, Any, Any]:
+        """Hapus seluruh checkpoint sesi tersimpan di server lalu kosongkan riwayat browser."""
         tids = [str(s.get("thread_id") or "") for s in normalize_sessions(sessions)]
         if active_tid:
             tids.append(active_tid)
@@ -652,6 +675,7 @@ def create_gradio_blocks(
         history_query: str,
         request: gr.Request | None = None,
     ) -> AsyncIterator[tuple[str, list[Any], str, str, Any, Any, Any, Any]]:
+        """Tangani streaming v2 percakapan chat, rate limiting, & persistensi BrowserState."""
         try:
             clean_input = TaxUserInput(message=user_message).message
         except ValidationError as exc:
@@ -843,7 +867,7 @@ def create_gradio_blocks(
         sessions_state = gr.BrowserState(
             [],
             storage_key="pajakai_chat_history_v1",
-            secret=settings.browser_state_secret,
+            secret=settings.browser_state_secret.get_secret_value(),
         )
 
         # === Sidebar Kiri (Riwayat Chat Per-Browser + BYOK + Integrasi MCP) ===
@@ -1460,4 +1484,4 @@ def create_gradio_blocks(
     return demo
 
 
-__all__ = ["CUSTOM_CSS", "EXAMPLE_PROMPTS", "create_gradio_blocks"]
+__all__ = ["EXAMPLE_PROMPTS", "create_gradio_blocks"]

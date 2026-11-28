@@ -60,7 +60,7 @@ Dokumen ini memandu *deployment* **PajakAI Copilot** ke **Google Cloud Run** (**
      - **Execution environment:** **`Default`** *(Second generation — jaringan & startup lebih cepat; image produksi sudah strict zero-FAISS / zero-pickle tanpa `libgomp1`)*.
      - **Add container:** **Tidak perlu** *(aplikasi sudah single-container hybrid)*.
    - **Container(s) — Variables & Secrets:**
-     - Tambahkan **8 Environment variables** (klik **Add variable**):
+     - Tambahkan **9 Environment variables** (klik **Add variable**):
        | Name | Value |
        | :--- | :--- |
        | `APP_ENV` | `production` |
@@ -72,6 +72,7 @@ Dokumen ini memandu *deployment* **PajakAI Copilot** ke **Google Cloud Run** (**
        | `GLOBAL_RATE_LIMIT_PER_DAY` | `400` |
        | `LANGSMITH_TRACING` | `true` |
        | `LANGSMITH_PROJECT` | `pajakai-copilot-prod` |
+       *(Opsional: tambahkan `BROWSER_STATE_SECRET` bila ingin mengganti kunci enkripsi bawaan riwayat chat `localStorage`.)*
      - Tambahkan **4 Kunci Rahasia** via **Reference a secret (Secret Manager)** *(gratis hingga 6 versi aktif/bulan di GCP Free Tier, tipe **Exposed as environment variable**)* atau langsung sebagai *Environment variables*:
        - `GOOGLE_API_KEY` *(dari Google AI Studio Free Tier tanpa billing)*
        - `GROQ_API_KEY` *(dari Groq Developer Free Tier)*
@@ -116,7 +117,7 @@ gcloud run deploy pajakai-copilot `
   --concurrency 20 `
   --timeout 60 `
   --session-affinity `
-  --set-env-vars "APP_ENV=production,TRUST_PROXY_HEADERS=true,TRUST_PROXY_HOPS=1,RATE_LIMIT_PER_IP_PER_HOUR=15,GLOBAL_RATE_LIMIT_PER_HOUR=120,GLOBAL_RATE_LIMIT_PER_DAY=400,LANGSMITH_TRACING=true,LANGSMITH_PROJECT=pajakai-copilot-prod" `
+  --set-env-vars "APP_ENV=production,VECTOR_STORE_BACKEND=auto,TRUST_PROXY_HEADERS=true,TRUST_PROXY_HOPS=1,RATE_LIMIT_PER_IP_PER_HOUR=15,GLOBAL_RATE_LIMIT_PER_HOUR=120,GLOBAL_RATE_LIMIT_PER_DAY=400,LANGSMITH_TRACING=true,LANGSMITH_PROJECT=pajakai-copilot-prod" `
   --set-env-vars "GOOGLE_API_KEY=<ISI_KEY>,GROQ_API_KEY=<ISI_KEY>,LANGSMITH_API_KEY=<ISI_KEY>,DATABASE_URL=<ISI_NEON_POOLED_URI>"
 ```
 *(Untuk keamanan ekstra, simpan 4 rahasia di GCP Secret Manager dan ganti baris terakhir dengan `--set-secrets="GOOGLE_API_KEY=google-api-key:latest,GROQ_API_KEY=groq-api-key:latest,LANGSMITH_API_KEY=langsmith-api-key:latest,DATABASE_URL=neon-database-url:latest"`.)*

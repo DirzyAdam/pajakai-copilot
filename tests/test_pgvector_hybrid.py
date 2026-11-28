@@ -1,10 +1,12 @@
-"""Unit test offline ($0) untuk Solusi 1 Stemmer Indonesia, pgvector Hybrid RRF, & TTL cache."""
+"""Unit test offline ($0) untuk PySastrawi Stemmer Indonesia, pgvector Hybrid RRF, & TTL cache."""
 
 from __future__ import annotations
 
 from contextlib import asynccontextmanager, contextmanager
 from typing import Any
+from unittest.mock import MagicMock, patch
 
+import pytest
 from pydantic import SecretStr
 
 from src.config import Settings
@@ -20,11 +22,15 @@ from src.rag.pgvector_store import (
     probe_pgvector_health,
     retrieve_legal_docs_pgvector,
 )
-from src.rag.vector_store import resolve_vector_store_backend
+from src.rag.vector_store import (
+    embed_query_with_cache,
+    reset_embedding_circuit_breaker,
+    resolve_vector_store_backend,
+)
 
 
 class TestIndonesianFTSNormalizer:
-    """Pengujian Solusi 1: stemming Bahasa Indonesia, protected lexicon, sinonim, & OR tsquery."""
+    """Pengujian stemming Bahasa Indonesia, protected lexicon, sinonim, & OR tsquery."""
 
     def test_indonesian_stemmer_unifies_morphological_variants(self) -> None:
         assert stem_indonesian_word("pemotongan") == "potong"
@@ -270,3 +276,27 @@ class TestPgvectorBackendAndHybridRRF:
             assert bad["status"] == "degraded"
             assert bad["vector_store_ok"] is False
             assert bad["vector_chunks"] == 0
+
+    def test_embed_query_cache_and_429_circuit_breaker_reset(self) -> None:
+        reset_embedding_circuit_breaker()
+        fake_emb = MagicMock()
+        fake_emb.embed_query.return_value = [0.25, -0.5, 0.75]
+
+        with patch("src.rag.vector_store.get_embeddings", return_value=fake_emb):
+            v1 = embed_query_with_cache("tarif efektif bulanan PP 58/2023")
+            v2 = embed_query_with_cache("  TARIF EFEKTIF BULANAN pp 58/2023 ")
+            assert v1 == [0.25, -0.5, 0.75]
+            assert v2 == v1
+            assert fake_emb.embed_query.call_count == 1
+
+            # Simulasikan 429 RESOURCE_EXHAUSTED -> circuit breaker terbuka & blokir hit baru
+            fake_emb.embed_query.side_effect = RuntimeError("429 RESOURCE_EXHAUSTED")
+            with pytest.raises(RuntimeError, match="429"):
+                embed_query_with_cache("kueri baru pemicu 429")
+            calls_after_trip = fake_emb.embed_query.call_count
+
+            with pytest.raises(RuntimeError, match="circuit breaker"):
+                embed_query_with_cache("kueri berikutnya saat cooldown")
+            assert fake_emb.embed_query.call_count == calls_after_trip
+
+        reset_embedding_circuit_breaker()

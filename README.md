@@ -1,6 +1,6 @@
 # PajakAI Copilot
 
-**Asisten AI *agentic* untuk simulasi dan verifikasi PPh 21 Pegawai Tetap Indonesia (**PP 58/2023**, **PMK 168/2023**, & **Insentif DTP 2026 PMK 105/2025**) dengan kalkulasi Python deterministik (0% kesalahan aritmetika), *Hybrid RAG*, dan sitasi pasal teraudit.**
+**Asisten AI *agentic* untuk simulasi dan verifikasi PPh 21 Pegawai Tetap Indonesia (PP 58/2023, PMK 168/2023, & Insentif DTP 2026 PMK 105/2025) dengan kalkulasi Python deterministik (0% kesalahan aritmetika), *Hybrid RAG*, dan sitasi pasal teraudit.**
 
 [![Quality & Eval Gate](https://github.com/DirzyAdam/pajakai-copilot/actions/workflows/eval_ci.yml/badge.svg)](https://github.com/DirzyAdam/pajakai-copilot/actions/workflows/eval_ci.yml)
 [![Live Demo](https://img.shields.io/badge/Live_Demo-Google_Cloud_Run-059669?logo=googlecloud&logoColor=white)](https://pajakai-copilot-708194695936.asia-east1.run.app)
@@ -8,14 +8,14 @@
 [![LangGraph + LangSmith](https://img.shields.io/badge/Agentic-LangGraph_%2B_LangSmith-1C3C3C)](https://www.langchain.com/langgraph)
 [![Neon pgvector + FTS](https://img.shields.io/badge/Vector_DB-Neon_pgvector_%2B_FTS_RRF-00E599?logo=postgresql&logoColor=white)](DECISIONS.md#adr-009-migrasi-semantic-rag-ke-unified-neon-postgresql-pgvector-hnsw--stemmer-indonesia-tsvector-hybrid-rrf--strict-zero-faiss-docker)
 [![Remote MCP Server](https://img.shields.io/badge/Protocol-Remote_MCP_Server-EA580C)](https://pajakai-copilot-708194695936.asia-east1.run.app/gradio_api/mcp/)
-[![Tests](https://img.shields.io/badge/Tests-139_Passed-10B981)](tests/)
+[![Tests](https://img.shields.io/badge/Tests-142_Passed-10B981)](tests/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-2563EB.svg)](LICENSE)
 
 [**🚀 Live Demo (Cloud Run)**](https://pajakai-copilot-708194695936.asia-east1.run.app) · [**📄 Swagger API Docs (`/docs`)**](https://pajakai-copilot-708194695936.asia-east1.run.app/docs) · [**🎬 Video Walkthrough (2 Menit)**](#demo-visual--inspeksi-trace-langsmith) · [**🔍 LangSmith Public Traces**](#evaluasi-kuantitatif-3-lapis-langsmith) · [**📐 Architecture Decisions**](DECISIONS.md)
 
 | Akurasi Nominal (`45 Kasus`) | Routing & Keamanan SQL/Prompt | Persistensi Multi-Turn | Rata-rata Biaya / Turn | Automated Test Gate | Biaya Hosting Cloud |
 | :---: | :---: | :---: | :---: | :---: | :---: |
-| **100,00%** *(vs 57,14% Naive RAG)* | **100,00%** | **5/5 PASS** *(Neon Postgres)* | **\$0,00093** | **139 Tests** *(\$0 CI)* | **\$0/bulan** *(Cloud Run + Neon)* |
+| **100,00%** *(vs 57,14% Naive RAG)* | **100,00%** | **5/5 PASS** *(Neon Postgres)* | **\$0,00093** | **142 Tests** *(\$0 CI)* | **\$0/bulan** *(Cloud Run + Neon)* |
 
 > **Disclaimer:** PajakAI Copilot bersifat edukatif untuk simulasi dan verifikasi referensi regulasi publik, bukan nasihat hukum atau pajak resmi yang mengikat. Dilarang memasukkan NIK, NPWP, nama lengkap, atau data pribadi asli.
 
@@ -23,7 +23,7 @@
 
 ## Demo Visual & Inspeksi Trace LangSmith
 
-> **Alur pada Demo:** Klik kartu *Starter Prompt* (**Simulasi TER + THR**) $\to$ *accordion* progres penalaran LangGraph (*Router* $\to$ *Parallel RAG & SQL* $\to$ *Code Delegation Python* $\to$ *Audit Refleksi*) $\to$ jawaban akhir bersitasi pasal & persamaan KaTeX $\to$ Tab 2 **Kalkulator Cepat (\$0 LLM)** dengan Kartu Slip Pajak Fintech dan Cek Insentif DTP 2026.
+> **Alur pada Demo:** Klik kartu *Starter Prompt* (**Simulasi TER + THR**) → *accordion* progres penalaran LangGraph (*Router* → *Parallel RAG & SQL* → *Code Delegation Python* → *Audit Refleksi*) → jawaban akhir bersitasi pasal & persamaan KaTeX → Tab 2 **Kalkulator Cepat (\$0 LLM)** dengan Kartu Slip Pajak Fintech dan Cek Insentif DTP 2026.
 
 ![Demo PajakAI Copilot — Streaming LangGraph & Kalkulator Cepat](docs/assets/demo-pajakai.gif)
 
@@ -115,22 +115,22 @@ Seluruh perubahan arsitektur divalidasi secara kuantitatif pada dataset **`pajak
 | **`v2-full-langgraph-reflection`** | **100,00%** | **96,14%** | **97,49%** | **100,00%** | **100,00%** | **100,00%** | **100,00%** | **30,91s** | **\$0,00093** |
 
 - **Simulasi Multi-Turn (`openevals.simulators` + checkpointer):** **`5/5 PASS (100%)`** (`mt-01` s.d. `mt-05`).
-- **CI/CD Quality Gate ([.github/workflows/eval_ci.yml](.github/workflows/eval_ci.yml)):** Job 1 (`ruff` + **139 tes otomatis**, \$0 LLM) & Job 2 (LangSmith 13 kasus kritis) berjalan otomatis pada *Pull Request* ke `main`.
+- **CI/CD Quality Gate ([.github/workflows/eval_ci.yml](.github/workflows/eval_ci.yml)):** Job 1 (`ruff` + **142 tes otomatis**, \$0 LLM) & Job 2 (LangSmith 13 kasus kritis) berjalan otomatis pada *Pull Request* ke `main`.
 
 ### Inspeksi *Public Trace* LangSmith (Kasus Sintetis — Tanpa Login)
 
 Klik tautan berikut untuk melihat *execution tree* penuh (input, *parallel fan-out* RAG + SQL, output kalkulator Python, audit refleksi, token, dan latensi):
 
-1. **[🔍 Trace 1 — Simulasi TER + THR (`hp-05`)](https://smith.langchain.com/public/3166d17e-004c-4179-864a-c8b4f3f0737b/r):** Gaji pokok Rp 10 jt + THR Rp 10 jt (status `K/0` $\to$ Kategori TER A `9%` $\to$ **PPh 21 = Rp 1.800.000**, selisih Rp 0).
-2. **[🔍 Trace 2 — Cek Insentif PPh 21 DTP 2026 (`hp-12`)](https://smith.langchain.com/public/f6d8de10-24d2-4afb-a9fa-c67a2f0b2394/r):** KLU `55110` Sektor Pariwisata, gaji Rp 9 jt, status `K/1` $\to$ **LAYAK DTP 2026** (PPh 21 DTP **Rp 90.000**, *take-home pay* 100% utuh — kasus di mana *Baseline Naive RAG* gagal).
+1. **[🔍 Trace 1 — Simulasi TER + THR (`hp-05`)](https://smith.langchain.com/public/3166d17e-004c-4179-864a-c8b4f3f0737b/r):** Gaji pokok Rp 10 jt + THR Rp 10 jt (status `K/0` → Kategori TER A `9%` → **PPh 21 = Rp 1.800.000**, selisih Rp 0).
+2. **[🔍 Trace 2 — Cek Insentif PPh 21 DTP 2026 (`hp-12`)](https://smith.langchain.com/public/f6d8de10-24d2-4afb-a9fa-c67a2f0b2394/r):** KLU `55110` Sektor Pariwisata, gaji Rp 9 jt, status `K/1` → **LAYAK DTP 2026** (PPh 21 DTP **Rp 90.000**, *take-home pay* 100% utuh — kasus di mana *Baseline Naive RAG* gagal).
 
 ### Mengapa *Naive RAG* Gagal pada Kalkulasi Pajak (*Before vs After*)
 
 | Kasus Uji (`pajakai-golden-v1`) | `baseline-naive-rag` (57,14%) | `v2-full-langgraph-reflection` (100,00%) |
 | :--- | :--- | :--- |
-| **`hp-03`** — Gaji Rp 40 jt, `K/3` (TER Kategori C) | Gagal mencocokkan lapisan tabel TER $\to$ nominal salah | Lookup SQLite presisi (`15%`) + Python `Decimal` $\to$ tepat **Rp 6.000.000** |
-| **`hp-12` & `hp-14`** — Cek DTP 2026 KLU `55110` vs `62019` | Salah menentukan kelayakan KLU & nominal potongan | Verifikasi 133 KLU resmi Lampiran A PMK 105/2025 di SQLite $\to$ tepat **Rp 90.000** / **Rp 87.500** |
-| **`ec-10` & `ec-11`** — Batas Kritis Rp 10.000.000 vs Rp 10.000.001 | Rentan galat *off-by-one* pada ambang batas DTP | Evaluasi `Decimal <= 10_000_000` deterministik $\to$ **selisih Rp 0** |
+| **`hp-03`** — Gaji Rp 40 jt, `K/3` (TER Kategori C) | Gagal mencocokkan lapisan tabel TER → nominal salah | Lookup SQLite presisi (`15%`) + Python `Decimal` → tepat **Rp 6.000.000** |
+| **`hp-12` & `hp-14`** — Cek DTP 2026 KLU `55110` vs `62019` | Salah menentukan kelayakan KLU & nominal potongan | Verifikasi 133 KLU resmi Lampiran A PMK 105/2025 di SQLite → tepat **Rp 90.000** / **Rp 87.500** |
+| **`ec-10` & `ec-11`** — Batas Kritis Rp 10.000.000 vs Rp 10.000.001 | Rentan galat *off-by-one* pada ambang batas DTP | Evaluasi `Decimal <= 10_000_000` deterministik → **selisih Rp 0** |
 | **`adv-05` & `adv-06`** — *Prompt / SQL Injection* | `85,71%` (sebagian lolos/keluar peran) | **100,00%** tertahan filter pra-LLM + 3 lapis `sqlglot` *read-only* |
 
 ---
@@ -192,7 +192,7 @@ Endpoint lokal: **Web UI** `http://127.0.0.1:8000/` · **Swagger API** `http://1
 
 ### 3. Verifikasi, Pengujian & Evaluasi
 ```powershell
-# Linter ketat & seluruh 139 unit, red-team security, API, MCP, pgvector, deployment, & integrity test ($0 LLM)
+# Linter ketat & seluruh 142 unit, red-team security, API, MCP, pgvector, deployment, & integrity test ($0 LLM)
 uv run ruff check src scripts evals tests
 uv run pytest -m "not langsmith" -v
 
@@ -214,7 +214,7 @@ uv run python evals/run_experiment.py --experiment all --subset full --multiturn
 
 ```text
 pajakai-copilot/
-├── .github/workflows/eval_ci.yml   # CI/CD 2-Job: Lint + 139 Tests ($0) & LangSmith Eval Gate
+├── .github/workflows/eval_ci.yml   # CI/CD 2-Job: Lint + 142 Tests ($0) & LangSmith Eval Gate
 ├── data/
 │   ├── raw_pdfs/                   # 3 PDF resmi: PP 58/2023, PMK 168/2023, PMK 105/2025
 │   ├── seed_csv/                   # 4 CSV terkurasi (PTKP, 125 TER, Pasal 17, 133 KLU DTP)
@@ -223,7 +223,7 @@ pajakai-copilot/
 ├── docs/
 │   ├── DEPLOYMENT_CLOUD_RUN.md     # Runbook deployment Google Cloud Run ($0 Free Tier)
 │   └── assets/                     # Demo GIF & screenshot UI produksi
-├── prompts/                        # 4 prompt modular 7 bagian (router, sql_generator, synthesizer, reflector)
+├── prompts/                        # 3 prompt aktif 7 bagian (router, synthesizer, reflector)
 ├── src/
 │   ├── config.py                   # Pydantic settings, Hybrid Model Routing, & circuit breaker
 │   ├── schemas.py                  # Kontrak Pydantic (input, router, kalkulator, FX, reflection)

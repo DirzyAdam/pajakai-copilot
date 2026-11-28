@@ -580,7 +580,14 @@ class TestMCPToolsAndQuickCalculators:
         assert bs_a[0].secret == "pajakai-copilot-history-secret-v1"
 
         # Verifikasi aturan CSS push-layout sidebar bebas overlap & composer tidak auto-scroll
+        from pydantic import SecretStr
+
+        from src.config import get_settings
         from src.ui.theme import LAYOUT_HEAD_HTML
+
+        settings = get_settings()
+        assert isinstance(settings.browser_state_secret, SecretStr)
+        assert settings.browser_state_secret.get_secret_value() not in repr(settings)
 
         assert "--pajakai-sidebar-w:" in LAYOUT_HEAD_HTML
         assert ".sidebar-parent:has(.sidebar.open:not(.right))" in LAYOUT_HEAD_HTML
@@ -625,9 +632,9 @@ class TestMCPToolsAndQuickCalculators:
 
 
 class TestFastAPIHybridEndpoints:
-    """Pengujian endpoint FastAPI /healthz, POST /api/v1/chat (JSON & SSE), & limit HTTP 429."""
+    """Pengujian endpoint FastAPI /health (alias /healthz), POST /api/v1/chat, & HTTP 429/400."""
 
-    async def test_healthz_chat_json_sse_and_429_rate_limit(self) -> None:
+    async def test_health_chat_json_sse_and_429_rate_limit(self) -> None:
         class _StubGraph:
             async def ainvoke(self, inputs: dict[str, Any], config: Any = None) -> dict[str, Any]:
                 return {
@@ -643,9 +650,11 @@ class TestFastAPIHybridEndpoints:
                 yield {
                     "type": "updates",
                     "data": {
+                        "fx_api_node": {"node_trajectory": ["fx_api_node_skipped"]},
                         "finalize_node": {
-                            "final_answer": "Potongan PPh 21 Anda Rp 45.000 (PP 58/2023)."
-                        }
+                            "final_answer": "Potongan PPh 21 Anda Rp 45.000 (PP 58/2023).",
+                            "node_trajectory": ["finalize_node"],
+                        },
                     },
                 }
 
@@ -654,8 +663,8 @@ class TestFastAPIHybridEndpoints:
         transport = httpx.ASGITransport(app=app)
 
         async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
-            # 1. Readiness probe /healthz
-            r_health = await client.get("/healthz")
+            # 1. Readiness probe /health (dan alias internal /healthz)
+            r_health = await client.get("/health")
             assert r_health.status_code == 200
             h_data = r_health.json()
             assert h_data["status"] == "ok"
@@ -663,6 +672,7 @@ class TestFastAPIHybridEndpoints:
             assert h_data["klu_rows"] == 133
             assert h_data["vector_store_ok"] is True
             assert h_data["vector_chunks"] >= 300
+            assert (await client.get("/healthz")).status_code == 200
 
             # 2. POST /api/v1/chat (JSON)
             r_chat = await client.post(
@@ -674,7 +684,7 @@ class TestFastAPIHybridEndpoints:
             assert c_data["thread_id"] == "t-api-1"
             assert c_data["calculation_result"]["pph21_bulanan"] == 45_000
 
-            # 3. POST /api/v1/chat (SSE stream=True)
+            # 3. POST /api/v1/chat (SSE stream=True) — trajectory konsisten dengan JSON
             r_sse = await client.post(
                 "/api/v1/chat",
                 json={"message": "Gaji 6 juta TK/0", "stream": True},
@@ -682,6 +692,7 @@ class TestFastAPIHybridEndpoints:
             assert r_sse.status_code == 200
             assert "text/event-stream" in r_sse.headers.get("content-type", "")
             assert '"type": "status"' in r_sse.text
+            assert '"fx_api_node_skipped"' in r_sse.text
             assert "data: [DONE]" in r_sse.text
 
             # 4. Habiskan sisa kuota hingga hit ke-15, lalu pastikan hit ke-16 ditolak HTTP 429
@@ -703,6 +714,39 @@ class TestFastAPIHybridEndpoints:
             assert r_byok.headers.get("x-content-type-options") == "nosniff"
             assert r_byok.headers.get("x-frame-options") == "DENY"
             assert r_byok.headers.get("cache-control") == "no-store"
+
+    async def test_malformed_byok_header_returns_400_without_consuming_demo_quota(self) -> None:
+        from src.ui.gradio_app import _save_byok_session
+
+        # UI Gradio memberi peringatan jelas bila pengguna mengetik format kunci salah
+        state, g_box, q_box, status_md = _save_byok_session("invalid-key-123", "")
+        assert state == {}
+        assert g_box == "" and q_box == ""
+        assert "tidak valid" in status_md.lower()
+
+        # REST API menolak header BYOK salah format dengan HTTP 400 tanpa mengonsumsi kuota demo
+        class _StubGraph:
+            async def ainvoke(self, inputs: dict[str, Any], config: Any = None) -> dict[str, Any]:
+                return {"final_answer": "OK", "router_decision": RouterDecision(intent="legal_qa")}
+
+        global_limiter = GlobalBudgetRateLimiter(hourly_limit=1, daily_limit=1)
+        app = create_app(
+            custom_graph=_StubGraph(),
+            custom_rate_limiter=SlidingWindowRateLimiter(window_seconds=3600),
+            custom_global_limiter=global_limiter,
+            mount_ui=False,
+        )
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+            bad = await client.post(
+                "/api/v1/chat",
+                json={"message": "Cek PPh 21"},
+                headers={"X-Google-Api-Key": "not-a-valid-key"},
+            )
+            assert bad.status_code == 400
+            # Kuota demo global (limit=1) harus masih utuh -> permintaan normal berikutnya 200 OK
+            ok = await client.post("/api/v1/chat", json={"message": "Cek PPh 21"})
+            assert ok.status_code == 200
 
     async def test_security_middleware_413_thread_validation_and_global_demo_cap(self) -> None:
         class _StubGraph:

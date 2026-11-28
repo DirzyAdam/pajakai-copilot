@@ -287,7 +287,7 @@ class TestSchemasAndModularPrompts:
         assert params.jumlah_bulan_bekerja == 15
 
     @pytest.mark.parametrize("prompt_name", AVAILABLE_PROMPTS)
-    def test_all_four_prompts_have_exact_seven_sections(self, prompt_name: str) -> None:
+    def test_all_active_prompts_have_exact_seven_sections(self, prompt_name: str) -> None:
         text = load_prompt(prompt_name)
         for section in REQUIRED_PROMPT_SECTIONS:
             assert section in text, f"{prompt_name}.md missing {section}"

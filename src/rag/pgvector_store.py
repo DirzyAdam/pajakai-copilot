@@ -88,6 +88,7 @@ def clear_pgvector_result_cache() -> None:
 
 
 def _format_rows(rows: list[tuple[Any, ...]], retrieval_mode: str) -> list[dict[str, Any]]:
+    """Ubah baris hasil kueri SQL legal_chunks menjadi kontrak dokumen sitasi standar."""
     formatted: list[dict[str, Any]] = []
     for row in rows:
         reg, section, pasal, page, source, content, score = row

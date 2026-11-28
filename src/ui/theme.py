@@ -58,8 +58,6 @@ def build_mcp_snippet_json(base_url: str = "http://127.0.0.1:8000") -> str:
     )
 
 
-MCP_SNIPPET_JSON = build_mcp_snippet_json("http://127.0.0.1:8000")
-
 HERO_HEADER_HTML = """
 <div class="pajakai-hero">
   <div class="pajakai-brand">
@@ -1117,6 +1115,7 @@ def _normalize_prose_math(segment: str) -> str:
     # 6. Konversi sisa $...$ matematika sederhana (termasuk '-') ke \(...\) atau Unicode polos;
     #    biarkan nominal mata uang dolar tetap polos (aman karena '$' bukan delimiter frontend)
     def _classify_inline_dollar(match: re.Match[str]) -> str:
+        """Bedakan inline math sederhana vs nominal mata uang dolar dan konversi ke \\(...\\)."""
         inner = match.group(1).strip()
         if not inner:
             return match.group(0)

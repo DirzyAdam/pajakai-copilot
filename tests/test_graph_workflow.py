@@ -341,3 +341,57 @@ class TestLangGraphEndToEndMocked:
         assert {"router_node", "fx_api_node", "code_delegation_node", "reflector_node"}.issubset(
             emitted_nodes
         )
+
+    async def test_dtp_and_ter_with_fx_and_thr_splits_fixed_vs_irregular_income(self) -> None:
+        # Gaji tetap USD 500 (= Rp 8.000.000 <= Rp 10 jt) + THR USD 500 (= Rp 8.000.000).
+        # Sesuai PMK 105/2025 Pasal 4, batas Rp 10 jt hanya mengecek penghasilan tetap & teratur,
+        # sehingga pegawai KLU 13111 ini wajib dinyatakan LAYAK DTP 2026 (bukan ditolak Rp 16 jt).
+        router_dtp_fx = RouterDecision(
+            intent="dtp_eligibility",
+            needs_fx_conversion=True,
+            currency_code="USD",
+            extracted_params=ExtractedTaxParams(
+                gaji_bruto=500,
+                tunjangan_atau_thr=500,
+                status_ptkp="TK/0",
+                kode_klu="13111",
+            ),
+        )
+        audit_ok = ReflectionAudit(
+            is_approved=True, math_consistent=True, citations_grounded=True, revision_feedback=None
+        )
+        fake_llm = FakeChatModel(
+            text_responses=[
+                "Status LAYAK DTP 2026 (PMK 105/2025 & PP 58/2023): PPh 21 DTP Rp 1.120.000."
+            ],
+            structured_map={RouterDecision: [router_dtp_fx], ReflectionAudit: [audit_ok]},
+        )
+        mock_fx = FXConversionResult(
+            success=True,
+            base_currency="USD",
+            amount_original=1000.0,
+            exchange_rate=16000.0,
+            amount_idr=16_000_000,
+            rate_date="2026-11-20",
+        )
+        mock_docs = [{"citation": "[PMK 105/2025 | Pasal 4 | hlm. 5]", "content": "Batas 10 jt"}]
+
+        with (
+            patch("src.graph.nodes.retrieve_legal_docs", return_value=mock_docs),
+            patch("src.graph.nodes.convert_to_idr", return_value=mock_fx),
+        ):
+            async with open_checkpointer(use_postgres=False, sqlite_path=":memory:") as cp:
+                graph = build_pajak_graph(checkpointer=cp, enable_reflection=True)
+                st = await run_agent_turn(
+                    graph,
+                    "Gaji tetap USD 500 + THR USD 500, KLU 13111, TK/0",
+                    thread_id="t-dtp-fx-thr",
+                    extra_configurable={"fast_llm": fake_llm, "strong_llm": fake_llm},
+                )
+
+        calc = st["calculation_result"]
+        assert calc["bruto_tetap_teratur"] == 8_000_000
+        assert calc["penghasilan_tidak_teratur"] == 8_000_000
+        assert calc["is_salary_eligible"] is True
+        assert calc["is_eligible_dtp"] is True
+        assert calc["simulasi_ter"]["total_bruto_bulanan"] == 16_000_000
