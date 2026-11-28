@@ -8,11 +8,15 @@ from typing import Any
 
 import gradio as gr
 
+# Hanya gunakan delimiter LaTeX yang tidak ambigu ($$, \[...\], \(...\)) di frontend Gradio 6.
+# Delimiter tunggal '$' sengaja dinonaktifkan di frontend karena preprocessor Gradio 6 tidak
+# mengenali escape '\$' sehingga dapat membajak nominal dolar atau operator tunggal seperti '$-$'.
+# Semua inline math '$...$' yang sah tetap didukung penuh dengan dikonversi ke '\(...\)' oleh
+# format_markdown_for_ui() sebelum dikirim ke gr.Chatbot.
 CHATBOT_LATEX_DELIMITERS: list[dict[str, str | bool]] = [
     {"left": "$$", "right": "$$", "display": True},
     {"left": r"\[", "right": r"\]", "display": True},
     {"left": r"\(", "right": r"\)", "display": False},
-    {"left": "$", "right": "$", "display": False},
 ]
 
 PTKP_DROPDOWN_CHOICES: list[tuple[str, str]] = [
@@ -893,10 +897,40 @@ _CODE_SPLIT_RE = re.compile(r"(```[\s\S]*?```|`[^`\n]+`)")
 _DISPLAY_DOLLAR_RE = re.compile(r"\$\$([\s\S]+?)\$\$")
 _DISPLAY_BRACKET_RE = re.compile(r"\\\[([\s\S]+?)\\\]")
 _INLINE_PAREN_RE = re.compile(r"\\\(([\s\S]+?)\\\)")
-_INLINE_LATEX_DOLLAR_RE = re.compile(r"(?<!\\)\$(?!\$)([^$\n]*\\[a-zA-Z]+[^$\n]*)(?<!\\)\$(?!\$)")
-_INLINE_DOLLAR_RE = re.compile(r"(?<!\\)\$(?!\$)([^\n$]+?)(?<!\\)\$(?!\$)")
-_MATH_TOKEN_RE = re.compile(r"(\\[a-zA-Z]+|[=^_+*/<>×÷≤≥±%])")
+_INLINE_LATEX_DOLLAR_RE = re.compile(
+    r"(?<!\\)\$(?!\$)([^$\n]*\\[a-zA-Z]+[^$\n]*)(?<!\\)\$(?!\$)(?!\d)"
+)
+_CURRENCY_PROSE_TOKEN_RE = re.compile(r"(?<!\\)\$\d[\d.,]*(?=\s+[A-Za-z(])")
+_INLINE_DOLLAR_RE = re.compile(r"(?<!\\)\$(?!\$)([^\n$]+?)(?<!\\)\$(?!\$)(?!\d)")
+_LEGACY_ESCAPED_OP_RE = re.compile(r"\\\$\s*([-+=*/<>]|\\[a-zA-Z]+)\s*\\\$")
+_MATH_TOKEN_RE = re.compile(r"(\\[a-zA-Z]+|[=^_+*/<>×÷≤≥±%-])")
 _CURRENCY_PROSE_RE = re.compile(r"^\d[\d.,]*\s+[A-Za-z]{2,}")
+_DANGLING_OP_RE = re.compile(r"[-+*/=<>]$")
+_TRIVIAL_INLINE_MATH_MAP: dict[str, str] = {
+    "-": "-",
+    "+": "+",
+    "=": "=",
+    "*": "×",
+    "/": "/",
+    "<": "<",
+    ">": ">",
+    r"\-": "-",
+    r"\times": "×",
+    r"\cdot": "·",
+    r"\div": "÷",
+    r"\pm": "±",
+    r"\to": "→",
+    r"\rightarrow": "→",
+    r"\Rightarrow": "⇒",
+    r"\leftarrow": "←",
+    r"\le": "≤",
+    r"\leq": "≤",
+    r"\ge": "≥",
+    r"\geq": "≥",
+    r"\neq": "≠",
+    r"\ne": "≠",
+    r"\approx": "≈",
+}
 
 
 def _collapse_math_newlines(expr: str) -> str:
@@ -905,13 +939,19 @@ def _collapse_math_newlines(expr: str) -> str:
 
 
 def _normalize_prose_math(segment: str) -> str:
-    """Rapikan blok LaTeX & cegah simbol dolar mata uang merusak KaTeX pada teks non-kode."""
+    """Rapikan blok LaTeX & cegah simbol dolar merusak render Markdown/KaTeX pada teks non-kode."""
     placeholders: dict[str, str] = {}
 
     def _stash(rendered: str) -> str:
         token = f"@@MATH{len(placeholders)}@@"
         placeholders[token] = rendered
         return token
+
+    def _render_inline_math(inner: str) -> str:
+        cleaned = _collapse_math_newlines(inner)
+        if cleaned in _TRIVIAL_INLINE_MATH_MAP:
+            return _TRIVIAL_INLINE_MATH_MAP[cleaned]
+        return _stash(rf"\({cleaned}\)")
 
     # 1. Amankan blok display math $$...$$ dan \[...\] dengan jarak baris bersih
     segment = _DISPLAY_DOLLAR_RE.sub(
@@ -923,33 +963,42 @@ def _normalize_prose_math(segment: str) -> str:
         segment,
     )
 
-    # 2. Amankan inline math \(...\) agar tidak terpecah oleh line break
-    segment = _INLINE_PAREN_RE.sub(
-        lambda m: _stash(rf"\({_collapse_math_newlines(m.group(1))}\)"),
+    # 2. Amankan inline math \(...\) dari line break & sederhanakan operator tunggal
+    segment = _INLINE_PAREN_RE.sub(lambda m: _render_inline_math(m.group(1)), segment)
+
+    # 3. Pulihkan artefak legacy \$-\$ / \$\to\$ (bila ada di riwayat tersimpan lama)
+    segment = _LEGACY_ESCAPED_OP_RE.sub(
+        lambda m: _TRIVIAL_INLINE_MATH_MAP.get(m.group(1).strip(), m.group(0)),
         segment,
     )
 
-    # 3. Prioritaskan inline math $...$ yang memuat perintah LaTeX (mis. \times, \le, \text)
-    #    agar tidak pernah dibajak oleh nominal dolar tunggal di awal kalimat
-    segment = _INLINE_LATEX_DOLLAR_RE.sub(
-        lambda m: _stash(f"${m.group(1).strip()}$"),
-        segment,
-    )
+    # 4. Prioritaskan inline math $...$ yang memuat perintah LaTeX (mis. \times, \le, \text)
+    #    dan konversi ke \(...\) (atau Unicode polos untuk simbol tunggal seperti \to, \times)
+    segment = _INLINE_LATEX_DOLLAR_RE.sub(lambda m: _render_inline_math(m.group(1)), segment)
 
-    # 4. Bedakan sisa $...$ simbol matematika sederhana vs nominal mata uang dolar
+    # 5. Lindungi nominal mata uang dolar yang diikuti kata prosa (mis. "$1,500 dengan ...")
+    #    agar tidak memakan delimiter pembuka rumus $...$ berikutnya di baris yang sama
+    segment = _CURRENCY_PROSE_TOKEN_RE.sub(lambda m: _stash(m.group(0)), segment)
+
+    # 6. Konversi sisa $...$ matematika sederhana (termasuk '-') ke \(...\) atau Unicode polos;
+    #    biarkan nominal mata uang dolar tetap polos (aman karena '$' bukan delimiter frontend)
     def _classify_inline_dollar(match: re.Match[str]) -> str:
         inner = match.group(1).strip()
         if not inner:
             return match.group(0)
+        if inner in _TRIVIAL_INLINE_MATH_MAP:
+            return _TRIVIAL_INLINE_MATH_MAP[inner]
         looks_like_currency_prose = bool(_CURRENCY_PROSE_RE.match(inner))
-        if _MATH_TOKEN_RE.search(inner) and not looks_like_currency_prose:
-            return _stash(f"${inner}$")
-        return rf"\${match.group(1)}\$"
+        has_dangling_op = len(inner) > 1 and bool(_DANGLING_OP_RE.search(inner))
+        if (
+            _MATH_TOKEN_RE.search(inner)
+            and not looks_like_currency_prose
+            and not has_dangling_op
+        ):
+            return _stash(rf"\({inner}\)")
+        return match.group(0)
 
     segment = _INLINE_DOLLAR_RE.sub(_classify_inline_dollar, segment)
-
-    # 5. Escape simbol '$' mata uang tunggal tersisa di depan angka (mis. "$1,500" / "$0")
-    segment = re.sub(r"(?<!\\)\$(?=\d)", r"\$", segment)
 
     for token, rendered in placeholders.items():
         segment = segment.replace(token, rendered)

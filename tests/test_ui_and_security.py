@@ -495,14 +495,14 @@ class TestMCPToolsAndQuickCalculators:
             assert key in dtp_doc
 
     def test_markdown_and_latex_math_formatting_preserves_currency_and_code(self) -> None:
-        # 1. Konfigurasi delimiter KaTeX mendukung $$, \[...\], \(...\), dan $...$
+        # 1. Konfigurasi delimiter KaTeX hanya memakai delimiter non-ambigu (tanpa '$' tunggal)
         delims = {(d["left"], d["right"], d["display"]) for d in CHATBOT_LATEX_DELIMITERS}
         assert ("$$", "$$", True) in delims
         assert (r"\[", r"\]", True) in delims
         assert (r"\(", r"\)", False) in delims
-        assert ("$", "$", False) in delims
+        assert ("$", "$", False) not in delims
 
-        # 2. Display math multiline dirapatkan agar tidak rusak oleh line_breaks=True
+        # 2. Display math multiline dirapatkan & inline $...$ dikonversi ke \(...\)
         raw = (
             "Rincian perhitungan:\n"
             "\\[\n\\text{PPh 21} = 10.000.000 \\times 2\\% = 200.000\n\\]\n"
@@ -511,15 +511,35 @@ class TestMCPToolsAndQuickCalculators:
         )
         formatted = format_markdown_for_ui(raw)
         assert r"$$\text{PPh 21} = 10.000.000 \times 2\% = 200.000$$" in formatted
-        assert r"$\le \text{Rp } 10.000.000$" in formatted
-        # Simbol mata uang dolar di luar rumus aman di-escape agar tidak dibajak KaTeX
-        assert r"\$1,500 bonus \$500" in formatted
+        assert r"\(\le \text{Rp } 10.000.000\)" in formatted
+        # Nominal mata uang dolar tetap bersih tanpa backslash yang merusak renderer Gradio 6
+        assert "gaji $1,500 bonus $500" in formatted
         # Inline code tetap utuh tidak disentuh
         assert "`$100 * 2`" in formatted
 
-        # 3. Satu simbol mata uang dolar diikuti rumus LaTeX pada baris yang sama tetap akurat
-        mixed = format_markdown_for_ui(r"Gaji $1,500 dengan rumus $10 \times 2 = 20$.")
-        assert mixed == r"Gaji \$1,500 dengan rumus $10 \times 2 = 20$."
+        # 3. Operator tunggal seperti '$-$', '$\to$', '$\times$' menjadi teks/Unicode bersih
+        thp = format_markdown_for_ui(
+            "Estimasi Take-Home Pay: Rp 20.000.000 $-$ Rp 1.800.000 = Rp 18.200.000\n"
+            r"Status **TK/0** $\to$ TER A (Rp 10.000.000 $\times$ 2%)"
+        )
+        assert "Rp 20.000.000 - Rp 1.800.000 = Rp 18.200.000" in thp
+        assert "Status **TK/0** → TER A (Rp 10.000.000 × 2%)" in thp
+        assert "$" not in thp
+
+        # 4. Artefak riwayat lama '\$-\ $' juga dipulihkan otomatis & transformasi idempoten
+        assert (
+            format_markdown_for_ui(r"Rp 20.000.000 \$-\$ Rp 1.800.000")
+            == "Rp 20.000.000 - Rp 1.800.000"
+        )
+        assert format_markdown_for_ui(formatted) == formatted
+
+        # 5. Campuran nominal dolar + rumus LaTeX & aritmetika sebaris tetap akurat
+        mixed_cmd = format_markdown_for_ui(r"Gaji $1,500 dengan rumus $10 \times 2 = 20$.")
+        assert mixed_cmd == r"Gaji $1,500 dengan rumus \(10 \times 2 = 20\)."
+        mixed_var = format_markdown_for_ui("Gaji $1,500 dengan rumus $x - y = z$.")
+        assert mixed_var == r"Gaji $1,500 dengan rumus \(x - y = z\)."
+        usd_math = format_markdown_for_ui("Selisih $1,500 - $500 = $1,000.")
+        assert usd_math == "Selisih $1,500 - $500 = $1,000."
 
     def test_build_mcp_snippet_json_formats_local_and_production_urls(self) -> None:
         from src.ui.theme import build_mcp_snippet_json
