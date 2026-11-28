@@ -179,6 +179,10 @@ body .gradio-container .sidebar .label-wrap span {
 body .gradio-container .sidebar .block {
     overflow-x: hidden !important;
 }
+body.dark .gradio-container .pajakai-history-list label.selected,
+body.dark .gradio-container .pajakai-history-list label.selected span {
+    color: #d1fae5 !important;
+}
 body .gradio-container .sidebar-parent {
     width: 100% !important;
     box-sizing: border-box !important;
@@ -938,6 +942,7 @@ CUSTOM_CSS = """
     border-radius: 10px !important;
     border: 1px solid var(--border-color-primary) !important;
     background: var(--background-fill-primary) !important;
+    color: var(--body-text-color) !important;
     font-size: 0.80rem !important;
     line-height: 1.38 !important;
     cursor: pointer !important;
@@ -949,8 +954,12 @@ CUSTOM_CSS = """
 }
 .pajakai-history-list label.selected {
     border-color: #10b981 !important;
-    background: rgba(16, 185, 129, 0.13) !important;
+    background: rgba(16, 185, 129, 0.14) !important;
+    color: #065f46 !important;
     font-weight: 600 !important;
+}
+.pajakai-history-list label.selected span {
+    color: inherit !important;
 }
 .pajakai-history-list input[type="radio"] {
     display: none !important;
