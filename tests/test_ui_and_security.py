@@ -534,6 +534,58 @@ class TestMCPToolsAndQuickCalculators:
             in prod_snippet
         )
 
+    def test_browser_state_uses_deterministic_secret_and_hydrates_on_change(self) -> None:
+        import gradio as gr
+
+        from src.ui.gradio_app import create_gradio_blocks
+
+        blocks_a = create_gradio_blocks(
+            graph_getter=lambda: None,
+            rate_limiter=SlidingWindowRateLimiter(),
+            enable_queue=False,
+        )
+        blocks_b = create_gradio_blocks(
+            graph_getter=lambda: None,
+            rate_limiter=SlidingWindowRateLimiter(),
+            enable_queue=False,
+        )
+
+        bs_a = [c for c in blocks_a.blocks.values() if isinstance(c, gr.BrowserState)]
+        bs_b = [c for c in blocks_b.blocks.values() if isinstance(c, gr.BrowserState)]
+        assert len(bs_a) == 1
+        assert len(bs_b) == 1
+        assert bs_a[0].storage_key == "pajakai_chat_history_v1"
+        # Kunci enkripsi wajib deterministik lintas restart/redeploy Cloud Run
+        assert bs_a[0].secret == bs_b[0].secret
+        assert bs_a[0].secret == "pajakai-copilot-history-secret-v1"
+
+        # Pastikan _build_history_panel_updates terikat pada demo.load DAN sessions_state.change
+        history_fns = [
+            fn
+            for fn in blocks_a.fns.values()
+            if getattr(fn.fn, "__name__", "") == "_build_history_panel_updates"
+        ]
+        all_triggers = {
+            (t[0], t[1]) if isinstance(t, tuple) else (t.block._id, t.event_name)
+            for fn in history_fns
+            for t in fn.targets
+        }
+        assert (blocks_a._id, "load") in all_triggers
+        assert (bs_a[0]._id, "change") in all_triggers
+
+        # Pastikan public MCP tools tetap tepat 4 (tidak ada kebocoran event baru ke MCP)
+        public_fns = sorted(
+            fn.api_name
+            for fn in blocks_a.fns.values()
+            if getattr(fn, "api_visibility", None) == "public"
+        )
+        assert public_fns == [
+            "cari_pasal_pph21",
+            "cek_kelayakan_dtp_2026",
+            "hitung_pph21_ter",
+            "hitung_rekonsiliasi_desember",
+        ]
+
 
 class TestFastAPIHybridEndpoints:
     """Pengujian endpoint FastAPI /healthz, POST /api/v1/chat (JSON & SSE), & limit HTTP 429."""

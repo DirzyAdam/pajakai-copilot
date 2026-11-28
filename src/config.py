@@ -150,6 +150,10 @@ class Settings(BaseSettings):
         le=50,
         alias="GRADIO_CONCURRENCY_LIMIT",
     )
+    browser_state_secret: str = Field(
+        default="pajakai-copilot-history-secret-v1",
+        alias="BROWSER_STATE_SECRET",
+    )
     trust_proxy_headers: bool = Field(
         default=False,
         alias="TRUST_PROXY_HEADERS",

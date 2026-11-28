@@ -835,10 +835,16 @@ def create_gradio_blocks(
         )
 
     with gr.Blocks(title="PajakAI Copilot — Simulasi & Verifikasi PPh 21") as demo:
-        # Nilai awal statis wajib dipertahankan agar Gradio tidak mengekspor init State ke MCP
+        # Nilai awal statis wajib dipertahankan agar Gradio tidak mengekspor init State ke MCP.
+        # secret deterministik memastikan riwayat localStorage tetap terbaca lintas scale-to-zero
+        # dan redeploy revisi baru Cloud Run (tidak berganti acak setiap restart proses).
         thread_state = gr.State("")
         byok_state = gr.State({})
-        sessions_state = gr.BrowserState([], storage_key="pajakai_chat_history_v1")
+        sessions_state = gr.BrowserState(
+            [],
+            storage_key="pajakai_chat_history_v1",
+            secret=settings.browser_state_secret,
+        )
 
         # === Sidebar Kiri (Riwayat Chat Per-Browser + BYOK + Integrasi MCP) ===
         with gr.Sidebar(open=True, width=320, position="left"):
@@ -1202,12 +1208,16 @@ def create_gradio_blocks(
             history_actions_row,
         ]
 
-        # Pulihkan riwayat chat tersimpan dari browser saat halaman dibuka/di-refresh
-        demo.load(
+        # Pulihkan riwayat chat tersimpan dari localStorage saat halaman dibuka/di-refresh.
+        # Mengikat demo.load DAN sessions_state.change menutup race condition Svelte onMount
+        # Gradio 6 agar daftar Sidebar selalu terisi sementara kanvas utama tetap bersih.
+        gr.on(
+            triggers=[demo.load, sessions_state.change],
             fn=_build_history_panel_updates,
             inputs=[sessions_state, thread_state, history_search],
             outputs=[history_radio, history_empty_md, history_actions_row],
             api_visibility="private",
+            queue=False,
         )
         history_search.change(
             fn=_build_history_panel_updates,
@@ -1215,12 +1225,14 @@ def create_gradio_blocks(
             outputs=[history_radio, history_empty_md, history_actions_row],
             trigger_mode="always_last",
             api_visibility="private",
+            queue=False,
         )
         history_radio.input(
             fn=_select_history_session,
             inputs=[history_radio, sessions_state],
             outputs=[main_tabs, chatbot, thread_state, session_lbl],
             api_visibility="private",
+            queue=False,
         )
         delete_session_btn.click(
             fn=_handle_delete_active_session,
