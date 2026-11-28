@@ -18,12 +18,12 @@ __pycache__/
 .ruff_cache/
 .mypy_cache/
 
-# Data Non-Runtime (hemat ~10+ MB dari image Docker)
+# Data Non-Runtime (hemat ~10+ MB dari image Docker; Semantic RAG dilayani Neon pgvector)
 data/raw_pdfs/
 data/seed_csv/
+data/legal_chunks.json
 data/checkpoints.db
 data/checkpoints.db*
-data/faiss_index/query_embed_cache.json
 *.db-journal
 *.db-wal
 *.db-shm
@@ -34,5 +34,6 @@ evals/
 scripts/
 docs/
 TO_DO_LIST/
+note/
 README.md
 DECISIONS.md

@@ -11,12 +11,13 @@ Dokumen ini memandu *deployment* **PajakAI Copilot** ke **Google Cloud Run** (**
 
 ## Prasyarat Sebelum Deploy
 
-1. **Migrasi Skema Neon Free Postgres (Satu Kali dari Lokal):**
+1. **Migrasi Skema & Seeding Unified Neon Free Postgres (Satu Kali dari Lokal):**
    Pastikan `DATABASE_URL` (*pooled*) dan `DATABASE_DIRECT_URL` (*direct*) sudah terisi di `.env`, lalu jalankan:
    ```powershell
    uv run python scripts/migrate_postgres.py
    ```
-   Pastikan muncul: `[PASS] Migrasi Neon Postgres berhasil! Tabel terverifikasi: ['checkpoint_blobs', 'checkpoint_migrations', 'checkpoint_writes', 'checkpoints']`.
+   Pastikan muncul: `[PASS] Migrasi Neon Postgres berhasil! pgvector=v..., tabel terverifikasi: ['checkpoint_blobs', 'checkpoint_migrations', 'checkpoint_writes', 'checkpoints', 'legal_chunks']`.
+   *(Untuk mengisi ulang atau memperbarui pasal regulasi PDF baru ke tabel `legal_chunks` Neon `pgvector` tanpa rebuild Docker, jalankan `uv run python -m src.rag.ingest_pdfs --push-pgvector`.)*
 2. **Pastikan Kode Terbaru Sudah di-Push ke GitHub `origin/main`** dan GitHub Actions **Job 1 + Job 2 hijau**.
 3. **Buat *Dedicated Service Account* Berprinsip *Least Privilege* (`pajakai-copilot-runner`):**
    *(Menghindari penggunaan default Compute Engine SA yang haknya terlalu luas sekaligus mencegah galat `iam.serviceAccounts.actAs` saat submit form Cloud Run.)*
@@ -56,13 +57,14 @@ Dokumen ini memandu *deployment* **PajakAI Copilot** ke **Google Cloud Run** (**
      - **Memory:** **`1 GiB`** | **CPU:** **`1`**
      - **Ephemeral disk:** **Jangan dicentang** *(aplikasi berjalan stateless & read-only)*.
      - **Request timeout:** **`60`** detik | **Maximum concurrent requests per instance:** **`20`**.
-     - **Execution environment:** **`Default`** *(Second generation — penuh mendukung `faiss-cpu`/`libgomp1` & jaringan lebih cepat)*.
+     - **Execution environment:** **`Default`** *(Second generation — jaringan & startup lebih cepat; image produksi sudah strict zero-FAISS / zero-pickle tanpa `libgomp1`)*.
      - **Add container:** **Tidak perlu** *(aplikasi sudah single-container hybrid)*.
    - **Container(s) — Variables & Secrets:**
      - Tambahkan **8 Environment variables** (klik **Add variable**):
        | Name | Value |
        | :--- | :--- |
        | `APP_ENV` | `production` |
+       | `VECTOR_STORE_BACKEND` | `auto` |
        | `TRUST_PROXY_HEADERS` | `true` |
        | `TRUST_PROXY_HOPS` | `1` |
        | `RATE_LIMIT_PER_IP_PER_HOUR` | `15` |
@@ -129,7 +131,7 @@ Karena **Google Cloud Billing Budget Alert bersifat pasif** (hanya mengirim emai
 - **Anti-Spoofing `X-Forwarded-For` (`TRUST_PROXY_HOPS=1`):** IP diambil dari sisi kanan yang ditempelkan Google Edge, sehingga header palsu `X-Forwarded-For: 1.2.3.x` mustahil mem-bypass *rate limiter*.
 - **Kuota Per-IP + Kuota Global Demo:** Maks `15 req/jam/IP` serta batas keras global lintas semua pengunjung **`120 req/jam`** dan **`400 req/hari`** untuk kunci demo server (pengguna BYOK tetap bisa memakai kuncinya sendiri tanpa menyentuh kuota server).
 - **Isolasi Keras BYOK:** Kunci BYOK palsu ditolak, dan sesi BYOK tidak pernah diam-diam *fallback* ke kunci Groq/Gemini milik server.
-- **Anti-Flood HTTP/MCP & Max Body Size:** Middleware ASGI menolak payload `> 64 KB` pada API/MCP (`413`), membatasi *burst* MCP (`60/menit/IP`) & HTTP umum (`180/menit/IP`), meng-cache probe `/health` (alias `/healthz`) selama 10 detik (melindungi kuota 100 CU-jam Neon Free), serta membatasi seluruh *cache* RAM agar bebas OOM.
+- **Anti-Flood HTTP/MCP & Max Body Size:** Middleware ASGI menolak payload `> 64 KB` pada API/MCP (`413`), membatasi *burst* MCP (`60/menit/IP`) & HTTP umum (`180/menit/IP`), meng-cache probe `/health` selama 10 detik, menggunakan `min_size=0` pool + **TTL Result Cache 5 menit** pada `pgvector` (melindungi kuota 100 CU-jam Neon Free), serta membatasi seluruh *cache* RAM agar bebas OOM.
 
 ### Lapis 2 — Batas Keras Infrastruktur Cloud Run (`--max-instances=1`)
 - Dengan **`--max-instances=1`**, `1 vCPU`, `1 GiB RAM`, dan *request-based billing* pada region Tier 1 (`asia-east1`), Cloud Run **mustahil** melakukan *scale-out* ke puluhan kontainer saat terjadi lonjakan trafik atau serangan bot.

@@ -5,7 +5,7 @@ from __future__ import annotations
 import time
 from functools import lru_cache
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from dotenv import load_dotenv
 from langchain.chat_models import init_chat_model
@@ -106,9 +106,20 @@ class Settings(BaseSettings):
 
     # Application Paths & Metadata
     app_env: str = Field(default="development", alias="APP_ENV")
+    vector_store_backend: Literal["auto", "pgvector", "local"] = Field(
+        default="auto",
+        alias="VECTOR_STORE_BACKEND",
+    )
+    public_base_url: str = Field(
+        default="https://pajakai-copilot-708194695936.asia-east1.run.app",
+        alias="PUBLIC_BASE_URL",
+    )
     log_level: str = Field(default="INFO", alias="LOG_LEVEL")
     sqlite_db_path: Path = Field(default=Path("data/pajak.db"), alias="SQLITE_DB_PATH")
-    faiss_index_path: Path = Field(default=Path("data/faiss_index"), alias="FAISS_INDEX_PATH")
+    legal_chunks_path: Path = Field(
+        default=Path("data/legal_chunks.json"),
+        alias="LEGAL_CHUNKS_PATH",
+    )
     local_checkpoint_db_path: Path = Field(
         default=Path("data/checkpoints.db"),
         alias="LOCAL_CHECKPOINT_DB_PATH",

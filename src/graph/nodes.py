@@ -451,7 +451,7 @@ async def _run_semantic_rag(
     state: PajakAgentState,
     node_name: str,
 ) -> dict[str, Any]:
-    _emit_status(node_name, "Mencari pasal regulasi resmi di indeks FAISS...")
+    _emit_status(node_name, "Mencari pasal regulasi resmi (Hybrid pgvector + FTS)...")
     user_query = _get_latest_human_text(state.get("messages", []))
     decision = state.get("router_decision")
     enriched_query = _build_legal_search_query(user_query, decision)
@@ -463,7 +463,7 @@ async def _run_semantic_rag(
 
 
 async def legal_rag_node(state: PajakAgentState, config: RunnableConfig) -> dict[str, Any]:
-    """Cabang khusus legal_qa untuk pencarian pasal di indeks FAISS."""
+    """Cabang khusus legal_qa untuk pencarian pasal (Hybrid pgvector + FTS / BM25)."""
     return await _run_semantic_rag(state, "legal_rag_node")
 
 

@@ -1,190 +1,99 @@
-"""Semantic RAG Retriever: FAISS lokal + query cache + fallback BM25 deterministik saat 429."""
+"""Semantic & Lexical Hybrid RAG Retriever: Neon pgvector HNSW + FTS RRF & BM25 Lokal Offline."""
 
 from __future__ import annotations
 
-import hashlib
 import json
 import logging
 import math
 import re
+import threading
 import time
 from collections import Counter, OrderedDict
-from contextlib import suppress
 from functools import lru_cache
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
-from langchain_community.vectorstores import FAISS
-from langchain_core.embeddings import Embeddings
-
-from src.config import PROJECT_ROOT, get_embeddings, get_settings
+from src.config import PROJECT_ROOT, Settings, get_embeddings, get_settings
+from src.rag.indonesian_fts import tokenize_indonesian_legal
+from src.rag.pgvector_store import retrieve_legal_docs_pgvector
 
 logger = logging.getLogger(__name__)
 
-# Disk-backed (dev) + bounded LRU in-memory query embedding cache + circuit breaker 429
-_CACHE_FILE = PROJECT_ROOT / "data" / "faiss_index" / "query_embed_cache.json"
+# Bounded LRU in-memory query embedding cache + circuit breaker 429 (zero disk write, zero pickle)
 MAX_EMBED_CACHE_ENTRIES = 512
+_EMBED_LOCK = threading.Lock()
 _QUERY_EMBED_CACHE: OrderedDict[str, list[float]] = OrderedDict()
-_CACHE_LOADED: bool = False
 _EMBED_CIRCUIT_OPEN_UNTIL: float = 0.0
 _EMBED_COOLDOWN_SECONDS: float = 3600.0
 
-_STOPWORDS_ID = frozenset(
-    {
-        "yang",
-        "dan",
-        "di",
-        "ke",
-        "dari",
-        "pada",
-        "untuk",
-        "dengan",
-        "adalah",
-        "atau",
-        "ini",
-        "itu",
-        "oleh",
-        "sebagai",
-        "dalam",
-        "atas",
-        "agar",
-        "bila",
-        "jika",
-        "saya",
-        "anda",
-        "apa",
-        "apakah",
-        "bagaimana",
-        "berapa",
-        "tolong",
-        "bantu",
-        "hitung",
-        "tidak",
-        "bukan",
-        "akan",
-        "sudah",
-        "telah",
-        "harus",
-        "dapat",
-        "bisa",
-        "juga",
-        "serta",
-        "secara",
-        "bagi",
-        "terhadap",
-        "karena",
-        "tentang",
-        "menurut",
-    }
-)
+
+def resolve_vector_store_backend(
+    *,
+    backend: str | None = None,
+    settings: Settings | None = None,
+) -> Literal["pgvector", "local"]:
+    """Tentukan backend Semantic RAG ('pgvector' di produksi + DATABASE_URL, else 'local')."""
+    cfg = settings or get_settings()
+    chosen = (backend or cfg.vector_store_backend or "auto").strip().lower()
+    db_url = cfg.database_url.get_secret_value().strip() if cfg.database_url else ""
+
+    if chosen == "local":
+        return "local"
+    if chosen == "pgvector":
+        return "pgvector" if db_url else "local"
+    return "pgvector" if (cfg.app_env == "production" and bool(db_url)) else "local"
 
 
-class _OfflinePlaceholderEmbeddings(Embeddings):
-    """Embedding placeholder agar docstore FAISS (index.pkl) dapat dibaca tanpa GOOGLE_API_KEY."""
-
-    def embed_documents(self, texts: list[str]) -> list[list[float]]:
-        """Tolak panggilan embed dokumen pada mode offline BM25."""
-        raise RuntimeError("Embedding API tidak tersedia pada mode offline BM25.")
-
-    def embed_query(self, text: str) -> list[float]:
-        """Tolak panggilan embed kueri pada mode offline BM25."""
-        raise RuntimeError("Embedding API tidak tersedia pada mode offline BM25.")
-
-
-def _resolve_index_dir(index_dir: Path | None = None) -> Path:
-    if index_dir is not None:
-        return index_dir.resolve()
+def _resolve_chunks_path(chunks_path: Path | None = None) -> Path:
+    if chunks_path is not None:
+        return chunks_path.resolve()
     settings = get_settings()
-    path = settings.faiss_index_path
+    path = settings.legal_chunks_path
     return (path if path.is_absolute() else PROJECT_ROOT / path).resolve()
 
 
-def _verify_faiss_checksums(index_dir: Path) -> None:
-    """Verifikasi SHA-256 index.faiss & index.pkl terhadap manifest.json sebelum deserialisasi."""
-    manifest_path = index_dir / "manifest.json"
-    if not manifest_path.is_file():
-        return
-    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    expected_hashes = manifest.get("sha256")
-    if not isinstance(expected_hashes, dict):
-        return
-    for filename, expected_hex in expected_hashes.items():
-        target_path = index_dir / filename
-        if not target_path.is_file():
-            raise FileNotFoundError(f"Artefak indeks FAISS tidak ditemukan: {target_path}")
-        actual_hex = hashlib.sha256(target_path.read_bytes()).hexdigest()
-        if actual_hex != str(expected_hex).lower():
-            raise RuntimeError(
-                f"Integritas SHA-256 gagal untuk {filename} — memuat pickle dibatalkan (CWE-502)."
-            )
-
-
 @lru_cache(maxsize=2)
-def load_vector_store(index_dir_str: str | None = None) -> FAISS:
-    """Muat indeks FAISS lokal terpercaya (terverifikasi SHA-256) dengan embedding query."""
-    index_dir = _resolve_index_dir(Path(index_dir_str) if index_dir_str else None)
-    if not (index_dir / "index.faiss").is_file():
+def load_local_legal_chunks(chunks_path_str: str | None = None) -> list[dict[str, Any]]:
+    """Muat 305 chunk regulasi dari data/legal_chunks.json (UTF-8 murni, 0 pickle, offline $0)."""
+    target = _resolve_chunks_path(Path(chunks_path_str) if chunks_path_str else None)
+    if not target.is_file():
         raise FileNotFoundError(
-            f"Indeks FAISS tidak ditemukan di {index_dir}. "
+            f"Korpus legal lokal tidak ditemukan di {target}. "
             "Jalankan `python -m src.rag.ingest_pdfs` terlebih dulu."
         )
-    _verify_faiss_checksums(index_dir)
-    embeddings = get_embeddings(task_type="RETRIEVAL_QUERY")
-    return FAISS.load_local(
-        str(index_dir),
-        embeddings,
-        allow_dangerous_deserialization=True,
-    )
+    payload = json.loads(target.read_text(encoding="utf-8"))
+    chunks = payload.get("chunks") if isinstance(payload, dict) else payload
+    if not isinstance(chunks, list):
+        raise ValueError(f"Format legal_chunks.json tidak valid pada {target}.")
+    return chunks
 
 
 @lru_cache(maxsize=2)
-def _load_docstore_documents(index_dir_str: str | None = None) -> list[Any]:
-    """Muat seluruh dokumen chunk dari index.pkl lokal tanpa membutuhkan GOOGLE_API_KEY."""
-    index_dir = _resolve_index_dir(Path(index_dir_str) if index_dir_str else None)
-    if not (index_dir / "index.faiss").is_file():
-        raise FileNotFoundError(
-            f"Indeks FAISS tidak ditemukan di {index_dir}. "
-            "Jalankan `python -m src.rag.ingest_pdfs` terlebih dulu."
-        )
-    _verify_faiss_checksums(index_dir)
-    store = FAISS.load_local(
-        str(index_dir),
-        _OfflinePlaceholderEmbeddings(),
-        allow_dangerous_deserialization=True,
-    )
-    return list(getattr(store.docstore, "_dict", {}).values())
-
-
-def _tokenize_legal(text: str) -> list[str]:
-    """Tokenisasi teks hukum Indonesia sambil menjaga nomor regulasi (mis. 58/2023, 168/2023)."""
-    lowered = text.lower()
-    raw_tokens = re.findall(r"[a-z0-9]+(?:/[0-9]+)?", lowered)
-    return [tok for tok in raw_tokens if len(tok) > 1 and tok not in _STOPWORDS_ID]
-
-
-@lru_cache(maxsize=2)
-def _build_bm25_corpus(index_dir_str: str | None = None) -> dict[str, Any]:
-    """Bangun statistik IDF/BM25 ringan di memori dari 305 chunk docstore FAISS lokal."""
-    docs = _load_docstore_documents(index_dir_str)
+def _build_local_bm25_corpus(chunks_path_str: str | None = None) -> dict[str, Any]:
+    """Bangun indeks Okapi BM25 di RAM menggunakan token Bahasa Indonesia ter-stem (Solusi 1)."""
+    chunks = load_local_legal_chunks(chunks_path_str)
     doc_tokens: list[list[str]] = []
     doc_tfs: list[Counter[str]] = []
     df: Counter[str] = Counter()
 
-    for doc in docs:
-        meta = doc.metadata or {}
-        header = f"{meta.get('regulasi', '')} {meta.get('pasal_terdeteksi', '')}"
-        tokens = _tokenize_legal(f"{header} {doc.page_content}")
+    for ch in chunks:
+        precomputed = str(ch.get("fts_tokens") or "").strip()
+        if precomputed:
+            tokens = precomputed.split()
+        else:
+            header = f"{ch.get('regulasi', '')} {ch.get('pasal_terdeteksi', '')}"
+            tokens = tokenize_indonesian_legal(f"{header} {ch.get('content', '')}")
         tf = Counter(tokens)
         doc_tokens.append(tokens)
         doc_tfs.append(tf)
         for term in tf:
             df[term] += 1
 
-    n_docs = max(len(docs), 1)
+    n_docs = max(len(chunks), 1)
     avgdl = sum(len(t) for t in doc_tokens) / n_docs
     idf = {term: math.log(1.0 + (n_docs - freq + 0.5) / (freq + 0.5)) for term, freq in df.items()}
     return {
-        "docs": docs,
+        "chunks": chunks,
         "doc_tfs": doc_tfs,
         "doc_lens": [len(t) for t in doc_tokens],
         "avgdl": avgdl or 1.0,
@@ -192,16 +101,16 @@ def _build_bm25_corpus(index_dir_str: str | None = None) -> dict[str, Any]:
     }
 
 
-def _bm25_fallback_search(
+def _bm25_local_search(
     query: str,
     *,
     k: int = 5,
     regulasi: str | None = None,
-    index_dir_str: str | None = None,
-) -> list[tuple[Any, float]]:
-    """Fallback retriever BM25 lokal (<3ms, $0) saat Google Embedding API terkena 429/timeout."""
-    corpus = _build_bm25_corpus(index_dir_str)
-    q_tokens = _tokenize_legal(query)
+    chunks_path_str: str | None = None,
+) -> list[dict[str, Any]]:
+    """Pencarian BM25 lokal ter-stem (<3ms, $0) untuk pengembangan lokal & CI offline."""
+    corpus = _build_local_bm25_corpus(chunks_path_str)
+    q_tokens = tokenize_indonesian_legal(query, expand_synonyms=True)
     if not q_tokens:
         return []
 
@@ -222,10 +131,9 @@ def _bm25_fallback_search(
     avgdl = corpus["avgdl"]
     idf = corpus["idf"]
 
-    scored: list[tuple[float, Any]] = []
-    for doc, tf, dl in zip(corpus["docs"], corpus["doc_tfs"], corpus["doc_lens"], strict=True):
-        meta = doc.metadata or {}
-        if regulasi and meta.get("regulasi") != regulasi:
+    scored: list[tuple[float, dict[str, Any]]] = []
+    for ch, tf, dl in zip(corpus["chunks"], corpus["doc_tfs"], corpus["doc_lens"], strict=True):
+        if regulasi and ch.get("regulasi") != regulasi:
             continue
 
         bm25 = 0.0
@@ -240,71 +148,78 @@ def _bm25_fallback_search(
         if bm25 <= 0.0:
             continue
 
-        # Boost ringan jika regulasi atau pasal eksplisit cocok
-        if mentioned_regs and meta.get("regulasi") in mentioned_regs:
+        if mentioned_regs and ch.get("regulasi") in mentioned_regs:
             bm25 *= 1.25
-        pasal_meta = str(meta.get("pasal_terdeteksi", "")).lower()
+        pasal_meta = str(ch.get("pasal_terdeteksi", "")).lower()
         if mentioned_pasals and any(p in pasal_meta for p in mentioned_pasals):
             bm25 *= 1.35
-        if meta.get("pasal_terdeteksi") == "Mukadimah":
+        if ch.get("pasal_terdeteksi") == "Mukadimah":
             bm25 *= 0.85
 
-        scored.append((bm25, doc))
+        scored.append((bm25, ch))
 
     scored.sort(key=lambda item: item[0], reverse=True)
-    # Konversi ke pseudo-distance (lebih kecil = lebih relevan) agar konsisten dengan FAISS L2
-    return [(doc, round(1.0 / (1.0 + score), 4)) for score, doc in scored[: max(k * 2, 10)]]
+    formatted: list[dict[str, Any]] = []
+    for score, ch in scored[:k]:
+        reg = str(ch.get("regulasi", "Regulasi PPh 21"))
+        pasal = str(ch.get("pasal_terdeteksi", "-"))
+        page = int(ch.get("page", 0))
+        formatted.append(
+            {
+                "citation": f"[{reg} | {pasal} | hlm. {page}]",
+                "regulasi": reg,
+                "source": str(ch.get("source", "")),
+                "section": str(ch.get("section", "")),
+                "pasal_terdeteksi": pasal,
+                "page": page,
+                "score": round(float(score), 4),
+                "retrieval_mode": "local_bm25",
+                "content": str(ch.get("content", "")),
+            }
+        )
+    return formatted
 
 
-def _embed_query_cached(store: FAISS, query: str) -> list[float]:
-    """Ambil vektor embedding dari LRU cache berbatas (512 entri) atau Google Embedding API."""
-    global _CACHE_LOADED, _EMBED_CIRCUIT_OPEN_UNTIL
-    settings = get_settings()
-    if not _CACHE_LOADED:
-        _CACHE_LOADED = True
-        if settings.app_env != "production" and _CACHE_FILE.is_file():
-            with suppress(Exception):
-                loaded = json.loads(_CACHE_FILE.read_text(encoding="utf-8"))
-                if isinstance(loaded, dict):
-                    for k, v in list(loaded.items())[-MAX_EMBED_CACHE_ENTRIES:]:
-                        _QUERY_EMBED_CACHE[str(k)] = v
+def embed_query_with_cache(query: str) -> list[float]:
+    """Ambil vektor embedding 768-dim dari LRU cache berbatas (512 entri) atau Gemini API."""
+    global _EMBED_CIRCUIT_OPEN_UNTIL
+    cache_key = " ".join((query or "").strip().lower().split())[:300]
 
-    cache_key = " ".join(query.strip().lower().split())[:300]
-    cached = _QUERY_EMBED_CACHE.get(cache_key)
-    if cached is not None:
-        _QUERY_EMBED_CACHE.move_to_end(cache_key)
-        return cached
-
-    if time.monotonic() < _EMBED_CIRCUIT_OPEN_UNTIL:
-        raise RuntimeError("Embedding circuit breaker aktif (cooldown 429).")
+    with _EMBED_LOCK:
+        cached = _QUERY_EMBED_CACHE.get(cache_key)
+        if cached is not None:
+            _QUERY_EMBED_CACHE.move_to_end(cache_key)
+            return list(cached)
+        if time.monotonic() < _EMBED_CIRCUIT_OPEN_UNTIL:
+            raise RuntimeError("Embedding circuit breaker aktif (cooldown 429).")
 
     try:
-        vec = store.embedding_function.embed_query(query)
-        _QUERY_EMBED_CACHE[cache_key] = vec
-        _QUERY_EMBED_CACHE.move_to_end(cache_key)
-        while len(_QUERY_EMBED_CACHE) > MAX_EMBED_CACHE_ENTRIES:
-            _QUERY_EMBED_CACHE.popitem(last=False)
-        # Di produksi, kontainer berjalan read-only sehingga tidak menulis file cache ke disk
-        if settings.app_env != "production":
-            with suppress(Exception):
-                _CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
-                _CACHE_FILE.write_text(json.dumps(_QUERY_EMBED_CACHE), encoding="utf-8")
-        return vec
+        embeddings = get_embeddings(task_type="RETRIEVAL_QUERY")
+        vec = [float(x) for x in embeddings.embed_query(query)]
     except Exception as exc:
         if "429" in str(exc) or "RESOURCE_EXHAUSTED" in str(exc):
-            _EMBED_CIRCUIT_OPEN_UNTIL = time.monotonic() + _EMBED_COOLDOWN_SECONDS
+            with _EMBED_LOCK:
+                _EMBED_CIRCUIT_OPEN_UNTIL = time.monotonic() + _EMBED_COOLDOWN_SECONDS
             logger.warning(
-                "Google Embedding API 429 RESOURCE_EXHAUSTED; mengaktifkan fallback BM25 lokal "
-                "selama %.0fs.",
+                "Google Embedding API 429 RESOURCE_EXHAUSTED; circuit breaker aktif selama %.0fs.",
                 _EMBED_COOLDOWN_SECONDS,
             )
         raise
 
+    with _EMBED_LOCK:
+        _QUERY_EMBED_CACHE[cache_key] = vec
+        _QUERY_EMBED_CACHE.move_to_end(cache_key)
+        while len(_QUERY_EMBED_CACHE) > MAX_EMBED_CACHE_ENTRIES:
+            _QUERY_EMBED_CACHE.popitem(last=False)
+    return list(vec)
+
 
 def reset_embedding_circuit_breaker() -> None:
-    """Reset circuit breaker embedding (berguna untuk pengujian/re-probe manual)."""
+    """Reset circuit breaker & cache embedding kueri (berguna untuk pengujian/re-probe manual)."""
     global _EMBED_CIRCUIT_OPEN_UNTIL
-    _EMBED_CIRCUIT_OPEN_UNTIL = 0.0
+    with _EMBED_LOCK:
+        _EMBED_CIRCUIT_OPEN_UNTIL = 0.0
+        _QUERY_EMBED_CACHE.clear()
 
 
 def retrieve_legal_docs(
@@ -312,64 +227,28 @@ def retrieve_legal_docs(
     *,
     k: int = 5,
     regulasi: str | None = None,
-    index_dir: Path | None = None,
+    chunks_path: Path | None = None,
+    backend: str | None = None,
 ) -> list[dict[str, Any]]:
-    """Cari potongan regulasi PPh 21 paling relevan (FAISS semantic + fallback BM25 lokal)."""
-    index_dir_str = str(index_dir.resolve()) if index_dir else None
-    fetch_k = max(k * 4, 12)
-    retrieval_mode = "faiss_semantic"
-
-    try:
-        store = load_vector_store(index_dir_str)
-        query_vec = _embed_query_cached(store, query)
-        results = store.similarity_search_with_score_by_vector(query_vec, k=fetch_k)
-    except Exception as exc:
-        logger.warning(
-            "Semantic FAISS embedding gagal (%s); beralih otomatis ke fallback BM25 lokal.",
-            type(exc).__name__,
-        )
-        retrieval_mode = "bm25_fallback"
-        results = _bm25_fallback_search(
+    """Cari potongan regulasi PPh 21 paling relevan (Neon pgvector Hybrid RRF atau BM25 lokal)."""
+    if chunks_path is not None:
+        return _bm25_local_search(
             query,
             k=k,
             regulasi=regulasi,
-            index_dir_str=index_dir_str,
+            chunks_path_str=str(chunks_path.resolve()),
         )
 
-    # Penalti ringan pada halaman Mukadimah/judul agar pasal substantif selalu unggul
-    ranked: list[tuple[float, float, Any]] = []
-    for doc, raw_score in results:
-        meta = doc.metadata
-        if regulasi and meta.get("regulasi") != regulasi:
-            continue
-        pasal = meta.get("pasal_terdeteksi", "-")
-        penalty = 0.05 if pasal == "Mukadimah" else 0.0
-        ranked.append((float(raw_score) + penalty, float(raw_score), doc))
-
-    ranked.sort(key=lambda item: item[0])
-
-    formatted: list[dict[str, Any]] = []
-    for _, raw_score, doc in ranked[:k]:
-        meta = doc.metadata
-        reg = meta.get("regulasi", "Regulasi PPh 21")
-        pasal = meta.get("pasal_terdeteksi", "-")
-        page = meta.get("page", "-")
-        citation = f"[{reg} | {pasal} | hlm. {page}]"
-        formatted.append(
-            {
-                "citation": citation,
-                "regulasi": reg,
-                "source": meta.get("source", ""),
-                "section": meta.get("section", ""),
-                "pasal_terdeteksi": pasal,
-                "page": page,
-                "score": raw_score,
-                "retrieval_mode": retrieval_mode,
-                "content": doc.page_content,
-            }
+    active_backend = resolve_vector_store_backend(backend=backend)
+    if active_backend == "pgvector":
+        return retrieve_legal_docs_pgvector(
+            query,
+            k=k,
+            regulasi=regulasi,
+            embed_fn=embed_query_with_cache,
         )
 
-    return formatted
+    return _bm25_local_search(query, k=k, regulasi=regulasi)
 
 
 def format_legal_context(docs: list[dict[str, Any]]) -> str:

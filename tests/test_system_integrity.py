@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import csv
-import hashlib
 import importlib.metadata
 import json
 import sqlite3
@@ -42,7 +41,7 @@ class TestEnvironmentAndSecurityFloors:
 
 
 class TestKnowledgeBaseAndEvalArtifacts:
-    """Verifikasi kontinuitas korpus regulasi SQLite/CSV, indeks FAISS, & KPI benchmark."""
+    """Verifikasi kontinuitas korpus regulasi SQLite/CSV, legal_chunks.json, & KPI benchmark."""
 
     def test_seed_csvs_and_sqlite_ter_continuity_are_gap_free(self) -> None:
         for csv_name in (
@@ -64,23 +63,21 @@ class TestKnowledgeBaseAndEvalArtifacts:
                 assert curr["min_bruto"] == prev["max_bruto"] + 1
                 assert curr["tarif_persen"] > prev["tarif_persen"]
 
-    def test_faiss_index_artifacts_and_manifest_are_consistent(self) -> None:
-        idx_dir = PROJECT_ROOT / "data" / "faiss_index"
-        for filename in ("index.faiss", "index.pkl", "manifest.json"):
-            assert (idx_dir / filename).is_file()
+    def test_legal_chunks_json_corpus_is_consistent_and_zero_pickle(self) -> None:
+        chunks_file = PROJECT_ROOT / "data" / "legal_chunks.json"
+        assert chunks_file.is_file()
+        assert not (PROJECT_ROOT / "data" / "faiss_index").exists()
 
-        manifest = json.loads((idx_dir / "manifest.json").read_text(encoding="utf-8"))
-        assert manifest["total_chunks"] >= 300
-        per_reg = manifest["chunks_per_regulasi"]
+        payload = json.loads(chunks_file.read_text(encoding="utf-8"))
+        assert payload["total_chunks"] >= 300
+        assert payload["embedding_dimensions"] == 768
+        assert payload.get("fts_normalizer") == "pysastrawi_indonesian_v1"
+        per_reg = payload["chunks_per_regulasi"]
         assert set(per_reg.keys()) == {"PP 58/2023", "PMK 168/2023", "PMK 105/2025"}
-        assert sum(per_reg.values()) == manifest["total_chunks"]
-
-        # Verifikasi integritas SHA-256 artefak FAISS & pickle terhadap manifest (CWE-502)
-        expected_hashes = manifest.get("sha256")
-        assert isinstance(expected_hashes, dict)
-        for filename in ("index.faiss", "index.pkl"):
-            actual_hex = hashlib.sha256((idx_dir / filename).read_bytes()).hexdigest()
-            assert actual_hex == expected_hashes[filename]
+        assert sum(per_reg.values()) == payload["total_chunks"]
+        chunks = payload["chunks"]
+        assert len(chunks) == payload["total_chunks"]
+        assert all(str(ch.get("fts_tokens", "")).strip() for ch in chunks)
 
     def test_pajak_db_contains_only_four_official_tables_and_matches_csvs(self) -> None:
         db_path = PROJECT_ROOT / "data" / "pajak.db"

@@ -121,13 +121,11 @@ class TestContainerHardeningAndMigrationConfig:
         dockerfile = (PROJECT_ROOT / "Dockerfile").read_text(encoding="utf-8")
         assert "FROM ghcr.io/astral-sh/uv:python3.12-bookworm-slim AS builder" in dockerfile
         assert "FROM python:3.12-slim-bookworm AS runtime" in dockerfile
-        assert "libgomp1" in dockerfile
         assert "USER appuser" in dockerfile
-        assert "chmod -R a-w /app/src /app/prompts /app/data/pajak.db /app/data/faiss_index" in (
-            dockerfile
-        )
+        assert "chmod -R a-w /app/src /app/prompts /app/data/pajak.db" in dockerfile
         assert "chown -R appuser:appuser /app/data/runtime" in dockerfile
         assert "APP_ENV=production" in dockerfile
+        assert "VECTOR_STORE_BACKEND=auto" in dockerfile
         assert "TRUST_PROXY_HEADERS=true" in dockerfile
         assert "TRUST_PROXY_HOPS=1" in dockerfile
         assert "LOCAL_CHECKPOINT_DB_PATH=/app/data/runtime/checkpoints.db" in dockerfile
@@ -135,6 +133,10 @@ class TestContainerHardeningAndMigrationConfig:
         assert "--proxy-headers" in dockerfile
         assert "exec uvicorn src.ui.api_server:app" in dockerfile
         assert "HEALTHCHECK" in dockerfile
+        # Strict Zero-FAISS & Zero-Pickle production image (Opsi 2B)
+        assert "faiss" not in dockerfile.lower()
+        assert "index.pkl" not in dockerfile
+        assert "libgomp1" not in dockerfile
         assert "AIza" not in dockerfile
         assert "gsk_" not in dockerfile
 
@@ -145,8 +147,8 @@ class TestContainerHardeningAndMigrationConfig:
             ".git/",
             ".venv/",
             "data/raw_pdfs/",
+            "data/legal_chunks.json",
             "data/checkpoints.db",
-            "data/faiss_index/query_embed_cache.json",
             "tests/",
             "evals/",
             "TO_DO_LIST/",
@@ -196,18 +198,6 @@ class TestContainerHardeningAndMigrationConfig:
         ]
         assert all(fn.queue is False for fn in public_fns)
 
-    def test_faiss_checksum_tamper_detection_blocks_corrupted_pickle(self, tmp_path: Path) -> None:
-        import json
-
-        import pytest
-
-        from src.rag.vector_store import _verify_faiss_checksums
-
-        (tmp_path / "index.faiss").write_bytes(b"valid-faiss")
-        (tmp_path / "index.pkl").write_bytes(b"tampered-pickle-payload")
-        (tmp_path / "manifest.json").write_text(
-            json.dumps({"sha256": {"index.pkl": "0" * 64}}),
-            encoding="utf-8",
-        )
-        with pytest.raises(RuntimeError, match="SHA-256"):
-            _verify_faiss_checksums(tmp_path)
+    def test_no_obsolete_faiss_pickle_artifacts_remain_in_repository(self) -> None:
+        assert not (PROJECT_ROOT / "data" / "faiss_index").exists()
+        assert (PROJECT_ROOT / "data" / "legal_chunks.json").is_file()

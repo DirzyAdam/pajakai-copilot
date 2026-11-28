@@ -19,29 +19,22 @@ RUN uv sync --frozen --no-dev --no-install-project
 # ==============================================================================
 FROM python:3.12-slim-bookworm AS runtime
 
-# libgomp1 dibutuhkan oleh ekstensi C++ faiss-cpu pada Debian slim
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends libgomp1 \
-    && rm -rf /var/lib/apt/lists/* \
-    && useradd --create-home --uid 1000 --shell /bin/bash appuser
+# Kontainer ramping bebas ekstensi C++ pencarian lokal maupun deserialisasi pickle
+RUN useradd --create-home --uid 1000 --shell /bin/bash appuser
 
 WORKDIR /app
 
 # Salin virtual environment terisolasi hasil Stage 1 (read-only bagi appuser)
 COPY --from=builder /app/.venv /app/.venv
 
-# Salin kode aplikasi, prompt modular 7 bagian, & artefak RAG runtime (~1.3 MB)
-# Dimiliki oleh root:root & dikunci read-only agar appuser tidak dapat memodifikasi kode,
-# tabel regulasi pajak.db, maupun berkas pickle FAISS (mitigasi CWE-502 & tamper-resistance).
+# Salin kode aplikasi, prompt modular 7 bagian, & database tarif SQLite read-only (94 KB)
+# Semantic RAG & LangGraph Checkpointer dilayani penuh oleh Unified Neon Postgres (pgvector + FTS)
 COPY src/ ./src/
 COPY prompts/ ./prompts/
 COPY data/pajak.db ./data/pajak.db
-COPY data/faiss_index/index.faiss ./data/faiss_index/index.faiss
-COPY data/faiss_index/index.pkl ./data/faiss_index/index.pkl
-COPY data/faiss_index/manifest.json ./data/faiss_index/manifest.json
 
 # Kunci izin baca-saja untuk seluruh artefak statis; sediakan direktori runtime terpisah untuk appuser
-RUN chmod -R a-w /app/src /app/prompts /app/data/pajak.db /app/data/faiss_index \
+RUN chmod -R a-w /app/src /app/prompts /app/data/pajak.db \
     && mkdir -p /app/data/runtime \
     && chown -R appuser:appuser /app/data/runtime
 
@@ -49,6 +42,7 @@ ENV PATH="/app/.venv/bin:$PATH" \
     PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     APP_ENV=production \
+    VECTOR_STORE_BACKEND=auto \
     TRUST_PROXY_HEADERS=true \
     TRUST_PROXY_HOPS=1 \
     LOCAL_CHECKPOINT_DB_PATH=/app/data/runtime/checkpoints.db \

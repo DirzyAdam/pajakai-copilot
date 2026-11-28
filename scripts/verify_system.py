@@ -26,7 +26,6 @@ REQUIRED_DIRS: tuple[str, ...] = (
     ".github/workflows",
     "data/raw_pdfs",
     "data/seed_csv",
-    "data/faiss_index",
     "prompts",
     "src",
     "src/rag",
@@ -51,7 +50,6 @@ REQUIRED_CORE_FILES: tuple[str, ...] = (
 
 REQUIRED_IMPORTS: tuple[str, ...] = (
     "langchain",
-    "langchain_community",
     "langchain_text_splitters",
     "langchain_google_genai",
     "langchain_groq",
@@ -60,8 +58,8 @@ REQUIRED_IMPORTS: tuple[str, ...] = (
     "langgraph.checkpoint.postgres",
     "psycopg",
     "psycopg_pool",
-    "faiss",
     "pymupdf",
+    "Sastrawi",
     "sqlglot",
     "sqlalchemy",
     "fastapi",
@@ -308,7 +306,7 @@ def _verify_environment_live() -> bool:
 
 
 def verify_knowledge_base(*, check_live: bool = False) -> bool:
-    """Verifikasi 4 CSV resmi, SQLite pajak.db, Golden Dataset, FAISS, & integrasi live."""
+    """Verifikasi 4 CSV resmi, SQLite pajak.db, Golden Dataset, legal_chunks, & integrasi live."""
     from evals.seed_langsmith import DATASET_NAME, load_and_validate_golden_dataset
     from src.config import get_settings
     from src.rag.sql_engine import (
@@ -319,7 +317,10 @@ def verify_knowledge_base(*, check_live: bool = False) -> bool:
         lookup_ter_rate,
     )
 
-    print("\n--- [data] Knowledge Base (CSV, SQLite, FAISS, & Golden Dataset) ---", flush=True)
+    print(
+        "\n--- [data] Knowledge Base (CSV, SQLite, pgvector/JSON, & Golden Dataset) ---",
+        flush=True,
+    )
     ok = True
 
     csv_files = (
@@ -432,21 +433,17 @@ def verify_knowledge_base(*, check_live: bool = False) -> bool:
     ok = ok and gold_ok
 
     settings = get_settings()
-    idx_dir = PROJECT_ROOT / settings.faiss_index_path
-    missing_idx = [
-        f
-        for f in ("index.faiss", "index.pkl", "manifest.json")
-        if not (idx_dir / f).is_file()
-    ]
-    if missing_idx:
-        _print("FAIL", "Artefak Indeks FAISS", f"Hilang: {missing_idx}")
+    chunks_path = PROJECT_ROOT / settings.legal_chunks_path
+    if not chunks_path.is_file():
+        _print("FAIL", "Korpus Regulasi Lokal (legal_chunks.json)", f"Hilang: {chunks_path}")
         ok = False
     else:
-        manifest = json.loads((idx_dir / "manifest.json").read_text(encoding="utf-8"))
+        payload = json.loads(chunks_path.read_text(encoding="utf-8"))
         _print(
             "PASS",
-            "Artefak Indeks FAISS",
-            f"{manifest['total_chunks']} chunks dari {manifest['total_pages_indexed']} hlm",
+            "Korpus Regulasi Lokal (legal_chunks.json)",
+            f"{payload['total_chunks']} chunks dari {payload['total_pages_indexed']} hlm "
+            f"(normalizer={payload.get('fts_normalizer')})",
         )
 
     if check_live:
@@ -460,16 +457,19 @@ def verify_knowledge_base(*, check_live: bool = False) -> bool:
             ("PMK 105/2025", "syarat penghasilan bruto sepuluh juta insentif PPh 21 DTP 2026"),
         ):
             try:
-                docs = retrieve_legal_docs(query, k=3)
+                docs = retrieve_legal_docs(query, k=3, backend="pgvector")
                 hit = bool(docs and expected_reg in [d["regulasi"] for d in docs])
+                mode = docs[0].get("retrieval_mode") if docs else "-"
                 _print(
                     "PASS" if hit else "FAIL",
-                    f"Live FAISS Retrieval ({expected_reg})",
-                    docs[0]["citation"] if hit else "Regulasi diharapkan tidak di top-3",
+                    f"Live Neon pgvector Retrieval ({expected_reg})",
+                    f"{docs[0]['citation']} [{mode}]"
+                    if hit
+                    else "Regulasi diharapkan tidak di top-3",
                 )
                 ok = ok and hit
             except Exception as exc:
-                _print("FAIL", f"Live FAISS Retrieval ({expected_reg})", str(exc))
+                _print("FAIL", f"Live Neon pgvector Retrieval ({expected_reg})", str(exc))
                 ok = False
 
         try:
@@ -879,17 +879,16 @@ def verify_deployment(*, check_live: bool = False) -> bool:
         token in dockerfile
         for token in (
             "USER appuser",
-            "libgomp1",
             "${PORT:-8000}",
             "--proxy-headers",
             "HEALTHCHECK",
             "exec uvicorn src.ui.api_server:app",
         )
-    )
+    ) and ("faiss" not in dockerfile.lower()) and ("libgomp1" not in dockerfile)
     _print(
         "PASS" if docker_ok else "FAIL",
-        "Hardening Dockerfile Non-Root & Dynamic $PORT",
-        "multi-stage uv + python:3.12-slim + appuser + libgomp1",
+        "Hardening Dockerfile Non-Root & Strict Zero-FAISS",
+        "multi-stage uv + python:3.12-slim + appuser (zero FAISS/pickle)",
     )
     ok = ok and docker_ok
 
@@ -929,7 +928,7 @@ async def _verify_neon_tables_live() -> bool:
     import psycopg
 
     from scripts.migrate_postgres import (
-        EXPECTED_LANGGRAPH_TABLES,
+        EXPECTED_NEON_TABLES,
         _resolve_migration_conninfo,
         _safe_host_label,
     )
@@ -944,6 +943,10 @@ async def _verify_neon_tables_live() -> bool:
         ) as conn,
         conn.cursor() as cur,
     ):
+        await cur.execute("SELECT extversion FROM pg_extension WHERE extname = 'vector';")
+        ext_row = await cur.fetchone()
+        vec_ver = str(ext_row[0]) if ext_row else None
+
         await cur.execute(
             """
             SELECT table_name
@@ -952,15 +955,19 @@ async def _verify_neon_tables_live() -> bool:
               AND table_name = ANY(%s)
             ORDER BY table_name ASC;
             """,
-            (list(EXPECTED_LANGGRAPH_TABLES),),
+            (list(EXPECTED_NEON_TABLES),),
         )
         found = [str(row[0]) for row in await cur.fetchall()]
 
-    ok = found == sorted(EXPECTED_LANGGRAPH_TABLES)
+        await cur.execute("SELECT COUNT(*) FROM legal_chunks;")
+        cnt_row = await cur.fetchone()
+        chunk_count = int(cnt_row[0]) if cnt_row else 0
+
+    ok = bool(vec_ver) and found == sorted(EXPECTED_NEON_TABLES) and chunk_count >= 300
     _print(
         "PASS" if ok else "FAIL",
-        f"Live Neon Postgres Tables ({source_name} -> {_safe_host_label(conninfo)})",
-        f"tables={found}",
+        f"Live Neon Postgres & pgvector ({source_name} -> {_safe_host_label(conninfo)})",
+        f"pgvector=v{vec_ver}, tables={found}, legal_chunks={chunk_count}",
     )
     return ok
 

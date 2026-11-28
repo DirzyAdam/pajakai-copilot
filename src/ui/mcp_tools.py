@@ -132,7 +132,8 @@ def cari_pasal_pph21(
 ) -> dict[str, Any]:
     """Cari kutipan pasal regulasi resmi PPh 21 (PP 58/2023, PMK 168/2023, & PMK 105/2025).
 
-    Menggunakan Resilient Hybrid Retriever (FAISS semantic search dengan fallback BM25 lokal)
+    Menggunakan Unified Hybrid Retriever (Neon pgvector HNSW + Postgres FTS RRF dengan
+    normalisasi Bahasa Indonesia, serta BM25 lokal untuk mode pengembangan offline)
     untuk mengambil potongan teks pasal paling relevan beserta metadata halaman resmi.
 
     Args:
@@ -172,7 +173,7 @@ def cari_pasal_pph21(
                 "regulasi": d["regulasi"],
                 "pasal_terdeteksi": d["pasal_terdeteksi"],
                 "page": d["page"],
-                "retrieval_mode": d.get("retrieval_mode", "faiss_semantic"),
+                "retrieval_mode": d.get("retrieval_mode", "pgvector_hybrid_rrf"),
                 "kutipan": d["content"],
             }
             for d in docs

@@ -45,9 +45,9 @@ from src.ui.theme import (
     CUSTOM_CSS,
     DISCLAIMER_STRIP_HTML,
     HERO_HEADER_HTML,
-    MCP_SNIPPET_JSON,
     NODE_DISPLAY_META,
     PTKP_DROPDOWN_CHOICES,
+    build_mcp_snippet_json,
     format_idr,
     format_markdown_for_ui,
     format_node_label,
@@ -905,7 +905,15 @@ def create_gradio_blocks(
                     "`hitung_rekonsiliasi_desember`, `cek_kelayakan_dtp_2026`, "
                     "`cari_pasal_pph21`) ke **Cursor** atau **Claude Desktop**:"
                 )
-                gr.Markdown(f"```json\n{MCP_SNIPPET_JSON}\n```", buttons=["copy"])
+                mcp_base_url = (
+                    settings.public_base_url
+                    if settings.app_env == "production"
+                    else "http://127.0.0.1:8000"
+                )
+                gr.Markdown(
+                    f"```json\n{build_mcp_snippet_json(mcp_base_url)}\n```",
+                    buttons=["copy"],
+                )
                 with gr.Row():
                     gr.Button("📄 Swagger /docs", link="/docs", link_target="_blank", size="sm")
                     gr.Button("💚 /health", link="/health", link_target="_blank", size="sm")

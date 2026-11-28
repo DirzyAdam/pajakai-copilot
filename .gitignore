@@ -21,10 +21,10 @@ build/
 *.db-shm
 data/checkpoints.db
 data/checkpoints.db*
-data/faiss_index/query_embed_cache.json
 
 # Catatan Kerja Lokal
 TO_DO_LIST/
+note/
 
 # OS & Editor Artifacts
 .DS_Store

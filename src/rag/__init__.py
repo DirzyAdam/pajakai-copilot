@@ -1,1 +1,1 @@
-"""Modul Hybrid RAG: Semantic RAG (FAISS) dan Structured RAG (SQLite read-only + sqlglot)."""
+"""Modul Hybrid RAG: Semantic/Lexical (Neon pgvector + FTS RRF) & Structured (SQLite sqlglot)."""

@@ -1,4 +1,4 @@
-"""Skrip migrasi satu kali (idempoten) untuk membentuk tabel checkpointer LangGraph di Neon."""
+"""Skrip migrasi idempoten untuk membentuk tabel checkpointer LangGraph & pgvector di Neon."""
 
 from __future__ import annotations
 
@@ -20,6 +20,42 @@ EXPECTED_LANGGRAPH_TABLES: tuple[str, ...] = (
     "checkpoint_migrations",
     "checkpoint_writes",
     "checkpoints",
+)
+
+EXPECTED_NEON_TABLES: tuple[str, ...] = (
+    *EXPECTED_LANGGRAPH_TABLES,
+    "legal_chunks",
+)
+
+PGVECTOR_SCHEMA_STATEMENTS: tuple[str, ...] = (
+    "CREATE EXTENSION IF NOT EXISTS vector;",
+    """
+    CREATE TABLE IF NOT EXISTS legal_chunks (
+        chunk_id         INT PRIMARY KEY,
+        regulasi         TEXT NOT NULL,
+        section          TEXT NOT NULL,
+        pasal_terdeteksi TEXT NOT NULL,
+        page             INT NOT NULL,
+        source           TEXT NOT NULL,
+        content          TEXT NOT NULL,
+        fts_tokens       TEXT NOT NULL,
+        fts              tsvector NOT NULL,
+        embedding        vector(768) NOT NULL,
+        updated_at       TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS idx_legal_chunks_hnsw
+        ON legal_chunks USING hnsw (embedding vector_cosine_ops);
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS idx_legal_chunks_fts
+        ON legal_chunks USING gin (fts);
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS idx_legal_chunks_regulasi
+        ON legal_chunks (regulasi);
+    """,
 )
 
 
@@ -50,14 +86,14 @@ def _safe_host_label(conninfo: str) -> str:
 
 
 async def run_postgres_migration(*, dry_run: bool = False) -> list[str]:
-    """Jalankan AsyncPostgresSaver.setup() secara idempoten lalu verifikasi 4 tabel LangGraph."""
+    """Jalankan setup checkpointer LangGraph + ekstensi pgvector & tabel legal_chunks di Neon."""
     conninfo, source_name = _resolve_migration_conninfo()
     target_label = _safe_host_label(conninfo)
     print(f"[INFO] Sumber koneksi : {source_name} ({target_label})", flush=True)
 
     if dry_run:
         print("[PASS] Dry-run selesai (konfigurasi URI Neon valid; tanpa koneksi jaringan).")
-        return list(EXPECTED_LANGGRAPH_TABLES)
+        return list(EXPECTED_NEON_TABLES)
 
     import psycopg
     from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
@@ -72,6 +108,15 @@ async def run_postgres_migration(*, dry_run: bool = False) -> list[str]:
         await saver.setup()
 
         async with conn.cursor() as cur:
+            for ddl in PGVECTOR_SCHEMA_STATEMENTS:
+                await cur.execute(ddl)
+
+            await cur.execute("SELECT extversion FROM pg_extension WHERE extname = 'vector';")
+            ext_row = await cur.fetchone()
+            if not ext_row:
+                raise RuntimeError("Ekstensi PostgreSQL 'vector' (pgvector) gagal diaktifkan.")
+            vec_version = str(ext_row[0])
+
             await cur.execute(
                 """
                 SELECT table_name
@@ -80,22 +125,26 @@ async def run_postgres_migration(*, dry_run: bool = False) -> list[str]:
                   AND table_name = ANY(%s)
                 ORDER BY table_name ASC;
                 """,
-                (list(EXPECTED_LANGGRAPH_TABLES),),
+                (list(EXPECTED_NEON_TABLES),),
             )
             found = [str(row[0]) for row in await cur.fetchall()]
 
-    missing = sorted(set(EXPECTED_LANGGRAPH_TABLES) - set(found))
+    missing = sorted(set(EXPECTED_NEON_TABLES) - set(found))
     if missing:
-        raise RuntimeError(f"Tabel LangGraph belum lengkap setelah setup(): hilang {missing}")
+        raise RuntimeError(f"Tabel Neon belum lengkap setelah migrasi: hilang {missing}")
 
-    print(f"[PASS] Migrasi Neon Postgres berhasil! Tabel terverifikasi: {found}", flush=True)
+    print(
+        f"[PASS] Migrasi Neon Postgres berhasil! pgvector=v{vec_version}, "
+        f"tabel terverifikasi: {found}",
+        flush=True,
+    )
     return found
 
 
 def main() -> int:
-    """Entrypoint CLI untuk migrasi skema checkpointer LangGraph ke Neon Free Postgres."""
+    """Entrypoint CLI untuk migrasi skema checkpointer & pgvector ke Neon Free Postgres."""
     parser = argparse.ArgumentParser(
-        description="Migrasi skema checkpointer LangGraph ke Neon Free Postgres (idempoten)"
+        description="Migrasi skema checkpointer LangGraph & pgvector ke Neon Free Postgres"
     )
     parser.add_argument(
         "--dry-run",

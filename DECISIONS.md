@@ -2,6 +2,20 @@
 
 Dokumen ini mencatat keputusan arsitektur utama (*trade-off*, konteks, dan konsekuensi) sepanjang pembangunan **PajakAI Copilot**.
 
+## Ringkasan Indeks Keputusan
+
+| ADR | Keputusan Arsitektur | Trade-Off Utama yang Diselesaikan |
+| :--- | :--- | :--- |
+| **[ADR-001](#adr-001-manajemen-lingkungan-dengan-uv--python-312-terisolasi--security-gate-sqlite-checkpointer)** | `uv` + Python 3.12 Terisolasi & Security Floor | Reproduksibilitas *lockfile*, stabilitas C-extension `faiss-cpu`, & mitigasi CVE-2025-67644 |
+| **[ADR-002](#adr-002-hybrid-model-routing-google-gemini-primary--groq-fallback--api-embedding-gemini-embedding-001)** | Hybrid Model Routing + `max_retries=0` + Embedding API | Penghematan biaya ~15x–25x (`\$0,00093/turn`) & *failover* cepat lintas penyedia tanpa *cascading timeout* |
+| **[ADR-003](#adr-003-hybrid-rag-faiss--sqlite-read-only-sqlglot--kurasi-pemisahan-halaman-tabular)** | Hybrid RAG (FAISS + SQLite Read-Only `sqlglot`) | Akurasi lookup 125 TER & 133 KLU 100% deterministik tanpa mempolusi *vector store* |
+| **[ADR-004](#adr-004-code-delegation-python-berpresisi-decimal--frankfurter-fx-api-wrapper)** | Code Delegation Python `Decimal` + Frankfurter FX API | 0% kesalahan aritmetika pajak & simulasi valas gratis (modular untuk *upgrade* kurs KMK *enterprise*) |
+| **[ADR-005](#adr-005-agentic-workflow-terdekomposisi-router--parallel-fan-out--code-delegation--reflection-vs-react-otonom-murni)** | Agentic Workflow Terdekomposisi vs ReAct Otonom Murni | *Agency-Reliability Tradeoff*: lonjakan akurasi nominal `57,14% -> 100%` & routing `35,56% -> 100%` |
+| **[ADR-006](#adr-006-antarmuka-hybrid-fastapi--gradio-632-mcp-server-keamanan-demo-publik-4-lapis-riwayat-chat-privat-grbrowserstate--2-job-cicd-gate)** | Hybrid FastAPI + Gradio 6.32 MCP Server & 2-Job CI/CD | Satu proses ASGI melayani Web UI, REST/SSE, & Remote MCP (*in-process fast path*) + gerbang eval CI |
+| **[ADR-007](#adr-007-neon-free-postgres-asyncpostgressaver-vs-supabase-free--sqlite-lokal--multi-stage-non-root-container-di-google-cloud-run)** | Neon Free Postgres (`AsyncPostgresSaver`) & Cloud Run `asia-east1` | Persistensi *multi-turn* tahan *restart* & *auto-suspend* pada infrastruktur Tier 1 Always-Free `\$0/bulan` |
+| **[ADR-008](#adr-008-hardening-cybersecurity-anti-denial-of-wallet--right-to-erasure-sebelum-rilis-publik)** | Hardening Cybersecurity, Anti-Denial-of-Wallet, & Right-to-Erasure | Penutupan *XFF spoofing*, isolasi BYOK, kuota global, XSS, & GFE `/health` |
+| **[ADR-009](#adr-009-migrasi-semantic-rag-ke-unified-neon-postgresql-pgvector-hnsw--stemmer-indonesia-tsvector-hybrid-rrf--strict-zero-faiss-docker)** | Unified Neon Postgres (`pgvector` HNSW + Stemmer ID `tsvector` RRF) | Menghapus `pickle`/FAISS di produksi (0% CWE-502), *always-on* Hybrid RRF, & image Docker lebih ramping |
+
 ---
 
 ## ADR-001: Manajemen Lingkungan dengan `uv` + Python 3.12 Terisolasi & Security Gate SQLite Checkpointer
@@ -27,7 +41,7 @@ Dokumen ini mencatat keputusan arsitektur utama (*trade-off*, konteks, dan konse
      - Parsing spec menggunakan `split(":", 1)` ke `init_chat_model(model=model_id, model_provider=provider)` sehingga model ID bergaris miring (`/`) diteruskan tanpa konflik.
   2. **Embedding:** Menggunakan `gemini-embedding-001` (dimensi MRL `768`) melalui Google GenAI API ketimbang model lokal berbasis PyTorch agar ukuran *image* Docker tetap ringkas dan *cold start* cepat.
   3. **Redaksi Rahasia:** Prefix API key Groq (`gsk_`) telah dimasukkan dalam daftar pola redaksi LangSmith pada `src/graph/observability.py` bersama `AIza`, `sk-`, dan `lsv2_`.
-- **Konsekuensi:** Operasi harian dan eksperimen evaluasi 45 kasus berjalan mulus tanpa *rate-limit storm* 8K TPM, sekaligus tetap terlindungi *cross-provider fallback* ke Groq dengan efisiensi token prompt ~50% lebih ramping.
+- **Konsekuensi:** Operasi harian dan eksperimen evaluasi 45 kasus berjalan mulus tanpa *rate-limit storm* 8K TPM, sekaligus tetap terlindungi *cross-provider fallback* ke Groq dengan efisiensi token prompt ~50% lebih ramping. **Analisis Penghematan Biaya:** Berdasarkan pengukuran empiris di LangSmith (`evals/experiment_results.json`), biaya rata-rata terukur hanya **\$0,00093/turn** — sekitar **15x–25x lebih hemat** dibandingkan menjalankan seluruh node pada model *flagship* premium (`\$0,015–\$0,025/turn`) dan **21x di bawah** batas anggaran target `\$0,02/turn`.
 
 ---
 
@@ -131,3 +145,24 @@ Dokumen ini mencatat keputusan arsitektur utama (*trade-off*, konteks, dan konse
      - `data/pajak.db` (`94 KB`) terverifikasi aman di repositori publik karena 100% berisi 4 tabel regulasi resmi publik (0 PII, 0 rahasia, 0 *trigger*/*view*) dan divalidasi otomatis terhadap `data/seed_csv/*.csv`.
      - Verifikasi **SHA-256 checksum** pada `index.faiss` dan `index.pkl` dijalankan sebelum deserialisasi FAISS (mitigasi CWE-502), dan seluruh artefak aplikasi (`src/`, `prompts/`, `data/pajak.db`, `data/faiss_index/`) dikunci `root:root` *read-only* (`chmod -R a-w`) di `Dockerfile`.
 - **Konsekuensi:** Seluruh celah kritis (*XFF bypass*, *BYOK server-key leak*, *Reflected XSS*, *OOM/disk DoS*, *Denial-of-Wallet* terdistribusi) tertutup secara terukur dan teruji otomatis oleh suite uji *red-team* sebelum *deployment* publik.
+
+---
+
+## ADR-009: Migrasi Semantic RAG ke Unified Neon PostgreSQL (`pgvector` HNSW + Stemmer Indonesia `tsvector` Hybrid RRF) & Strict Zero-FAISS Docker
+
+- **Status:** Diterima (Memperbarui komponen *Semantic RAG* pada ADR-003 & kontainer pada ADR-007/ADR-008)
+- **Konteks:** Pada iterasi awal (ADR-003), indeks *Semantic RAG* (305 *chunk*) dibundel sebagai berkas biner FAISS + `index.pkl` (`langchain-community`). Meskipun sudah diamankan lewat SHA-256 dan *read-only container*, pendekatan tersebut memiliki empat keterbatasan: (1) masih membutuhkan deserialisasi `pickle` (`allow_dangerous_deserialization=True`) serta ketergantungan C++ `faiss-cpu`/`libgomp1` dan `langchain-community` (*deprecated*); (2) BM25 hanya aktif sebagai *fallback* saat error, bukan *always-on Hybrid Search*, sehingga kasus *legal QA* bernuansa leksikal seperti THR non-Desember (`hp-18`) kurang optimal; (3) pembaruan regulasi PMK menuntut *rebuild & redeploy* kontainer Docker; dan (4) database **Neon Free Postgres** sebenarnya sudah aktif untuk *checkpointer* LangGraph dan secara native mendukung ekstensi **`pgvector`**.
+- **Keputusan:**
+  1. **Unified Neon PostgreSQL (`scripts/migrate_postgres.py`, `src/rag/pgvector_store.py`):**
+     - Mengaktifkan ekstensi `CREATE EXTENSION IF NOT EXISTS vector;` pada database Neon yang sama (tetap memisahkan `data/pajak.db` SQLite *read-only* untuk isolasi *Structured RAG* `< 1 ms`), membentuk tabel `legal_chunks` (`embedding vector(768)` + `fts tsvector`) beserta indeks **HNSW (`vector_cosine_ops`)**, **GIN (`fts`)**, dan **B-tree (`regulasi`)**.
+     - Menjalankan **Single-Roundtrip Hybrid Search + Reciprocal Rank Fusion (RRF, $k=60$)** dalam 1 kueri SQL CTE (`pgvector` HNSW Cosine + `tsvector` GIN `ts_rank_cd`) dengan *pre-filtering* metadata `WHERE regulasi` asli di database dan penalti ringan `Mukadimah`.
+  2. **Solusi 1 — Normalisasi & Stemmer Bahasa Indonesia di Python (`src/rag/indonesian_fts.py`):**
+     - Karena PostgreSQL standar tidak memiliki kamus Snowball Bahasa Indonesia (hanya `'simple'` yang rentan *morphology mismatch* dan *AND-trap* pada `plainto_tsquery`), seluruh teks regulasi & kueri dinormalisasi di Python menggunakan **`PySastrawi`** (algoritma Nazief-Adriani) + pembuangan *stopwords* Indonesia + *Protected Tax Lexicon* (`58_2023`, `168_2023`, `105_2025`, `TER`, `DTP`, `KLU`, `THR`) + ekspansi sinonim domain (`thr -> tunjang hari raya bonus`) + pembangun `to_tsquery('simple', ...)` berbasis operator **`|` (OR)** yang bebas galat sintaks.
+  3. **Perlindungan Kuota Neon Free (`100 CU-Hours/Bulan`) & Degradasi 429:**
+     - Membuka `psycopg_pool.ConnectionPool` khusus *retrieval* dengan **`min_size=0`** dan `max_idle=240.0` + `prepare_threshold=0` agar tidak pernah menahan Neon tetap menyala saat *idle* (*auto-suspend* tetap bekerja normal).
+     - Memasang **Bounded LRU + 5-Minute TTL Result Cache (`256` entri)** di RAM agar panggilan berulang *Starter Prompts* maupun MCP `cari_pasal_pph21` dijawab dari memori (`< 0,1 ms`) tanpa membangunkan Neon ataupun menghabiskan kuota Embedding API.
+     - Saat Google Embedding API mengembalikan `429`, sistem otomatis beralih ke mode **`pgvector_fts_only`** di Neon tanpa error.
+  4. **Strict Zero-FAISS & Zero-Pickle Production Container (`Dockerfile`, `pyproject.toml`, `data/legal_chunks.json`):**
+     - Menghapus seluruh direktori usang `data/faiss_index/` (termasuk `index.pkl`), melepas `faiss-cpu`, `langchain-community`, serta `libgomp1` dari `pyproject.toml` dan `Dockerfile` (menghapus 10 paket tak terpakai & 0 *deprecation warning*).
+     - Pengembangan lokal & **Job 1 CI offline (\$0)** membaca 305 *chunk* teks UTF-8 murni di `data/legal_chunks.json` (0 `pickle`) dengan BM25 ter-stem `PySastrawi`, sementara produksi Cloud Run (`VECTOR_STORE_BACKEND=auto`) 100% menggunakan Neon `pgvector` dan dipantau aktif oleh `GET /health` (`vector_store_backend="pgvector"`, `vector_chunks=305`).
+- **Konsekuensi:** Permukaan risiko **CWE-502 (*pickle deserialization*)** dihilangkan 100% dari repositori dan produksi, *image* Docker jauh lebih bersih & cepat dibangun, akurasi *retrieval* hukum leksikal+semantik meningkat lewat *Always-On Hybrid RRF*, dan regulasi baru di masa depan dapat diperbarui lewat `python -m src.rag.ingest_pdfs --push-pgvector` tanpa *redeploy* kontainer.

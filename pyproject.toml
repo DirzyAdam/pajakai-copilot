@@ -3,11 +3,23 @@ name = "pajakai-copilot"
 version = "1.0.0"
 description = "Agentic AI Assistant untuk simulasi dan verifikasi PPh 21 Indonesia (PP 58/2023, PMK 168/2023, PMK 105/2025)"
 readme = "README.md"
+license = { text = "MIT" }
+authors = [{ name = "Dirzy Adam" }]
+keywords = [
+    "ai-engineering",
+    "langgraph",
+    "langsmith",
+    "hybrid-rag",
+    "mcp-server",
+    "fastapi",
+    "gradio",
+    "pph21",
+    "indonesia-tax",
+]
 requires-python = ">=3.12,<3.13"
 dependencies = [
     # Orkestrasi AI & Provider LLM (Gemini + Groq)
     "langchain>=0.3.20",
-    "langchain-community>=0.3.20",
     "langchain-text-splitters>=0.3.7",
     "langchain-google-genai>=2.1.0",
     "langchain-groq>=0.3.0",
@@ -15,9 +27,9 @@ dependencies = [
     "langgraph-checkpoint-sqlite>=3.0.1",
     "langgraph-checkpoint-postgres>=2.0.0",
     "psycopg[binary,pool]>=3.2.0",
-    # RAG & Keamanan SQL
-    "faiss-cpu>=1.10.0",
+    # RAG (Unified Neon pgvector + FTS Indonesia) & Keamanan SQL
     "pymupdf>=1.25.0",
+    "pysastrawi>=1.2.0",
     "sqlglot>=26.0.0",
     "sqlalchemy>=2.0.38",
     # Backend, UI & HTTP Resilience
@@ -32,6 +44,12 @@ dependencies = [
     "python-dotenv>=1.0.1",
     "langsmith>=0.3.0",
 ]
+
+[project.urls]
+Homepage = "https://github.com/DirzyAdam/pajakai-copilot"
+Repository = "https://github.com/DirzyAdam/pajakai-copilot"
+"Live Demo" = "https://pajakai-copilot-708194695936.asia-east1.run.app"
+"API Docs" = "https://pajakai-copilot-708194695936.asia-east1.run.app/docs"
 
 [dependency-groups]
 dev = [

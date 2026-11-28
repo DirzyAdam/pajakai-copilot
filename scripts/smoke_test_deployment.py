@@ -32,17 +32,23 @@ async def _check_health_and_http(
         and h_data.get("status") == "ok"
         and h_data.get("ter_rows") == 125
         and h_data.get("klu_rows") == 133
-        and h_data.get("faiss_ok") is True
+        and h_data.get("vector_store_ok") is True
+        and int(h_data.get("vector_chunks") or 0) >= 300
         and h_data.get("checkpointer_ok") is True
     )
     if expect_postgres:
-        health_ok = health_ok and h_data.get("checkpointer_backend") == "postgres"
+        health_ok = (
+            health_ok
+            and h_data.get("checkpointer_backend") == "postgres"
+            and h_data.get("vector_store_backend") == "pgvector"
+        )
 
     _print(
         "PASS" if health_ok else "FAIL",
         "Probe GET /health",
-        f"http={h_resp.status_code}, backend={h_data.get('checkpointer_backend')}, "
-        f"cp_ok={h_data.get('checkpointer_ok')}, ter={h_data.get('ter_rows')}, "
+        f"http={h_resp.status_code}, cp={h_data.get('checkpointer_backend')}("
+        f"{h_data.get('checkpointer_ok')}), vec={h_data.get('vector_store_backend')}("
+        f"{h_data.get('vector_chunks')} chunks), ter={h_data.get('ter_rows')}, "
         f"klu={h_data.get('klu_rows')}",
     )
 

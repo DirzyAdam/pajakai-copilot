@@ -17,7 +17,7 @@ from src.graph.workflow import (
     open_checkpointer,
     run_agent_turn,
 )
-from src.rag.vector_store import load_vector_store, retrieve_legal_docs
+from src.rag.vector_store import retrieve_legal_docs
 from src.schemas import VALID_PTKP_CODES, ExtractedTaxParams, ReflectionAudit, RouterDecision
 from src.ui.api_server import create_app
 from src.ui.chat_history import (
@@ -459,22 +459,16 @@ class TestMCPToolsAndQuickCalculators:
         assert len(normalize_sessions(many)) == MAX_SAVED_SESSIONS
         assert deserialize_chat_messages([{"role": "user", "content": "Halo"}])[0].role == "user"
 
-    def test_bm25_fallback_works_without_google_api_key(self) -> None:
-        # Pastikan fallback BM25 membaca index.pkl secara offline meski GOOGLE_API_KEY tidak ada
-        load_vector_store.cache_clear()
-        with patch(
-            "src.rag.vector_store.get_embeddings",
-            side_effect=ValueError("API key required for Gemini Developer API"),
-        ):
-            docs = retrieve_legal_docs("tarif efektif bulanan PP 58/2023", k=3)
-            pasal_res = cari_pasal_pph21("biaya jabatan Desember", regulasi="PMK 168/2023")
+    def test_local_bm25_works_offline_without_google_api_key(self) -> None:
+        # Pastikan mode lokal membaca legal_chunks.json secara offline meski GOOGLE_API_KEY kosong
+        docs = retrieve_legal_docs("tarif efektif bulanan PP 58/2023", k=3, backend="local")
+        pasal_res = cari_pasal_pph21("biaya jabatan Desember", regulasi="PMK 168/2023")
 
         assert len(docs) >= 1
-        assert docs[0]["retrieval_mode"] == "bm25_fallback"
+        assert docs[0]["retrieval_mode"] == "local_bm25"
         assert pasal_res["status"] == "ok"
         assert pasal_res["jumlah_hasil"] >= 1
         assert all(item["regulasi"] == "PMK 168/2023" for item in pasal_res["hasil"])
-        load_vector_store.cache_clear()
 
     def test_mcp_docstrings_match_actual_return_keys(self) -> None:
         ter = hitung_pph21_ter(10_000_000, "TK/0")
@@ -527,6 +521,19 @@ class TestMCPToolsAndQuickCalculators:
         mixed = format_markdown_for_ui(r"Gaji $1,500 dengan rumus $10 \times 2 = 20$.")
         assert mixed == r"Gaji \$1,500 dengan rumus $10 \times 2 = 20$."
 
+    def test_build_mcp_snippet_json_formats_local_and_production_urls(self) -> None:
+        from src.ui.theme import build_mcp_snippet_json
+
+        local_snippet = build_mcp_snippet_json("http://127.0.0.1:8000/")
+        prod_snippet = build_mcp_snippet_json(
+            "https://pajakai-copilot-708194695936.asia-east1.run.app/"
+        )
+        assert '"url": "http://127.0.0.1:8000/gradio_api/mcp/"' in local_snippet
+        assert (
+            '"url": "https://pajakai-copilot-708194695936.asia-east1.run.app/gradio_api/mcp/"'
+            in prod_snippet
+        )
+
 
 class TestFastAPIHybridEndpoints:
     """Pengujian endpoint FastAPI /healthz, POST /api/v1/chat (JSON & SSE), & limit HTTP 429."""
@@ -565,7 +572,8 @@ class TestFastAPIHybridEndpoints:
             assert h_data["status"] == "ok"
             assert h_data["ter_rows"] == 125
             assert h_data["klu_rows"] == 133
-            assert h_data["faiss_ok"] is True
+            assert h_data["vector_store_ok"] is True
+            assert h_data["vector_chunks"] >= 300
 
             # 2. POST /api/v1/chat (JSON)
             r_chat = await client.post(

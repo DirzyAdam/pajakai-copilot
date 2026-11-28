@@ -40,13 +40,21 @@ NODE_DISPLAY_META: dict[str, tuple[str, str]] = {
     "finalize_node": ("✅", "Finalisasi Jawaban"),
 }
 
-MCP_SNIPPET_JSON = """{
-  "mcpServers": {
-    "pajakai-copilot": {
-      "url": "http://127.0.0.1:8000/gradio_api/mcp/"
-    }
-  }
-}"""
+def build_mcp_snippet_json(base_url: str = "http://127.0.0.1:8000") -> str:
+    """Bangun konfigurasi JSON MCP Server siap salin sesuai base URL lingkungan aktif."""
+    clean_base = base_url.rstrip("/")
+    return (
+        "{\n"
+        '  "mcpServers": {\n'
+        '    "pajakai-copilot": {\n'
+        f'      "url": "{clean_base}/gradio_api/mcp/"\n'
+        "    }\n"
+        "  }\n"
+        "}"
+    )
+
+
+MCP_SNIPPET_JSON = build_mcp_snippet_json("http://127.0.0.1:8000")
 
 HERO_HEADER_HTML = """
 <div class="pajakai-hero">
@@ -102,7 +110,7 @@ CHAT_WELCOME_PLACEHOLDER_HTML = """
   </div>
   <h2 class="pajakai-welcome-title">Tanya atau Simulasikan PPh 21 Anda</h2>
   <p class="pajakai-welcome-sub">
-    Ditenagai LangGraph + Hybrid RAG (SQLite &amp; FAISS) + Kalkulator Python presisi
+    Ditenagai LangGraph + Hybrid RAG (SQLite &amp; Neon pgvector) + Kalkulator Python presisi
     <code>Decimal</code> dengan sitasi pasal teraudit.
   </p>
   <div class="pajakai-cap-row">

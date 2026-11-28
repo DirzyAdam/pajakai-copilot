@@ -1,28 +1,29 @@
-"""Pipeline Semantic RAG: load 3 PDF regulasi, normalisasi OCR, chunking 1000/200 -> FAISS."""
+"""Pipeline Semantic RAG: load 3 PDF regulasi, normalisasi OCR, chunk 1000/200 -> JSON/pgvector."""
 
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import re
 import time
 from dataclasses import dataclass
+from typing import Any
 
 import pymupdf
-from langchain_community.vectorstores import FAISS
 from langchain_core.documents import Document
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from tenacity import retry, stop_after_attempt, wait_exponential
 
 from src.config import PROJECT_ROOT, get_embeddings, get_settings
+from src.rag.indonesian_fts import normalize_indonesian_for_fts
+from src.rag.pgvector_store import upsert_legal_chunks_to_pgvector
 
 RAW_PDF_DIR = PROJECT_ROOT / "data" / "raw_pdfs"
 
 
 @dataclass(frozen=True)
 class PDFSourceSpec:
-    """Spesifikasi sumber PDF regulasi, rentang halaman, dan batas pasal untuk indexing FAISS."""
+    """Spesifikasi sumber PDF regulasi, rentang halaman, dan batas pasal untuk indexing RAG."""
 
     filename: str
     regulasi: str
@@ -268,95 +269,113 @@ def split_legal_documents(page_docs: list[Document]) -> list[Document]:
 
 
 @retry(stop=stop_after_attempt(5), wait=wait_exponential(multiplier=2, min=2, max=30), reraise=True)
-def _embed_batch_create(batch: list[Document], embeddings) -> FAISS:
-    return FAISS.from_documents(batch, embeddings)
+def _embed_batch_documents(texts: list[str], embeddings: Any) -> list[list[float]]:
+    return [[float(x) for x in vec] for vec in embeddings.embed_documents(texts)]
 
 
-@retry(stop=stop_after_attempt(5), wait=wait_exponential(multiplier=2, min=2, max=30), reraise=True)
-def _embed_batch_add(vectorstore: FAISS, batch: list[Document]) -> None:
-    vectorstore.add_documents(batch)
-
-
-def build_faiss_index(
+def ingest_legal_corpus(
     *,
+    push_pgvector: bool = False,
     batch_size: int = 40,
     pause_seconds: float = 0.5,
     dry_run: bool = False,
-) -> dict:
-    """Jalankan pipeline penuh PDF -> Chunk -> Embedding Gemini -> data/faiss_index/."""
+) -> dict[str, Any]:
+    """Jalankan pipeline PDF -> Chunk + Stemming ID -> data/legal_chunks.json & Neon pgvector."""
     settings = get_settings()
     page_docs = load_curated_pdf_pages()
     chunks = split_legal_documents(page_docs)
 
     per_regulasi: dict[str, int] = {}
+    serialized_chunks: list[dict[str, Any]] = []
     for ch in chunks:
-        reg = ch.metadata["regulasi"]
+        reg = str(ch.metadata["regulasi"])
+        pasal = str(ch.metadata["pasal_terdeteksi"])
+        content = str(ch.page_content)
         per_regulasi[reg] = per_regulasi.get(reg, 0) + 1
+        serialized_chunks.append(
+            {
+                "chunk_id": int(ch.metadata["chunk_id"]),
+                "regulasi": reg,
+                "section": str(ch.metadata["section"]),
+                "pasal_terdeteksi": pasal,
+                "page": int(ch.metadata["page"]),
+                "source": str(ch.metadata["source"]),
+                "content": content,
+                "fts_tokens": normalize_indonesian_for_fts(f"{reg} {pasal} {content}"),
+            }
+        )
 
-    manifest = {
+    summary: dict[str, Any] = {
         "total_pages_indexed": len(page_docs),
-        "total_chunks": len(chunks),
+        "total_chunks": len(serialized_chunks),
         "chunks_per_regulasi": per_regulasi,
         "chunk_size": 1000,
         "chunk_overlap": 200,
         "embedding_model": settings.embedding_model,
         "embedding_dimensions": settings.embedding_dimensions,
+        "fts_normalizer": "pysastrawi_indonesian_v1",
     }
 
     if dry_run:
-        return manifest
+        return summary
 
-    embeddings = get_embeddings(task_type="RETRIEVAL_DOCUMENT", settings=settings)
-    vectorstore: FAISS | None = None
-
-    total_batches = (len(chunks) + batch_size - 1) // batch_size
-    for batch_idx in range(total_batches):
-        start = batch_idx * batch_size
-        batch = chunks[start : start + batch_size]
-        if vectorstore is None:
-            vectorstore = _embed_batch_create(batch, embeddings)
-        else:
-            _embed_batch_add(vectorstore, batch)
-        print(
-            f"  [Batch {batch_idx + 1}/{total_batches}] "
-            f"Indexed {min(start + batch_size, len(chunks))}/{len(chunks)} chunks..."
-        )
-        if batch_idx + 1 < total_batches and pause_seconds > 0:
-            time.sleep(pause_seconds)
-
-    if vectorstore is None:
-        raise RuntimeError("Tidak ada chunk dokumen yang berhasil diindeks.")
-
-    index_dir = PROJECT_ROOT / settings.faiss_index_path
-    index_dir.mkdir(parents=True, exist_ok=True)
-    vectorstore.save_local(str(index_dir))
-    manifest["sha256"] = {
-        fname: hashlib.sha256((index_dir / fname).read_bytes()).hexdigest()
-        for fname in ("index.faiss", "index.pkl")
-        if (index_dir / fname).is_file()
-    }
-    (index_dir / "manifest.json").write_text(
-        json.dumps(manifest, indent=2, ensure_ascii=False),
+    out_path = PROJECT_ROOT / settings.legal_chunks_path
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(
+        json.dumps({**summary, "chunks": serialized_chunks}, indent=2, ensure_ascii=False),
         encoding="utf-8",
     )
-    return manifest
+
+    if push_pgvector:
+        embeddings = get_embeddings(task_type="RETRIEVAL_DOCUMENT", settings=settings)
+        all_vectors: list[list[float]] = []
+        total_batches = (len(serialized_chunks) + batch_size - 1) // batch_size
+        for batch_idx in range(total_batches):
+            start = batch_idx * batch_size
+            batch = serialized_chunks[start : start + batch_size]
+            batch_vecs = _embed_batch_documents([item["content"] for item in batch], embeddings)
+            all_vectors.extend(batch_vecs)
+            print(
+                f"  [Batch {batch_idx + 1}/{total_batches}] "
+                f"Embedded {min(start + batch_size, len(serialized_chunks))}"
+                f"/{len(serialized_chunks)} chunks...",
+                flush=True,
+            )
+            if batch_idx + 1 < total_batches and pause_seconds > 0:
+                time.sleep(pause_seconds)
+
+        pg_total = upsert_legal_chunks_to_pgvector(serialized_chunks, all_vectors)
+        summary["pgvector_rows_upserted"] = pg_total
+
+    return summary
 
 
 def main() -> None:
-    """Entrypoint CLI untuk menjalankan pipeline Semantic RAG (PDF -> FAISS)."""
-    parser = argparse.ArgumentParser(description="Bangun indeks FAISS Semantic RAG PajakAI Copilot")
+    """Entrypoint CLI untuk pipeline Semantic RAG (PDF -> legal_chunks.json & Neon pgvector)."""
+    parser = argparse.ArgumentParser(
+        description="Bangun korpus regulasi legal_chunks.json & opsional unggah ke Neon pgvector"
+    )
     parser.add_argument(
         "--dry-run",
         action="store_true",
-        help="Uji ekstraksi & chunking tanpa memanggil API embedding maupun menulis FAISS",
+        help="Uji ekstraksi & chunking tanpa menulis JSON maupun memanggil API embedding",
+    )
+    parser.add_argument(
+        "--push-pgvector",
+        action="store_true",
+        help="Embed seluruh chunk via Gemini API dan upsert ke tabel legal_chunks Neon Postgres",
     )
     parser.add_argument("--batch-size", type=int, default=40)
     args = parser.parse_args()
 
-    manifest = build_faiss_index(batch_size=args.batch_size, dry_run=args.dry_run)
-    mode = "DRY-RUN" if args.dry_run else "SELESAI"
+    summary = ingest_legal_corpus(
+        push_pgvector=args.push_pgvector,
+        batch_size=args.batch_size,
+        dry_run=args.dry_run,
+    )
+    mode = "DRY-RUN" if args.dry_run else ("PGVECTOR" if args.push_pgvector else "JSON")
     print(f"\n[{mode}] Ringkasan Pipeline Semantic RAG:")
-    print(json.dumps(manifest, indent=2, ensure_ascii=False))
+    print(json.dumps(summary, indent=2, ensure_ascii=False))
 
 
 if __name__ == "__main__":

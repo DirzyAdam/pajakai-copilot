@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import time
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -17,7 +17,7 @@ from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
-from src.config import PROJECT_ROOT, Settings, get_settings
+from src.config import Settings, get_settings
 from src.graph.workflow import (
     build_pajak_graph,
     open_checkpointer,
@@ -25,7 +25,13 @@ from src.graph.workflow import (
     run_agent_turn,
     stream_agent_turn,
 )
+from src.rag.pgvector_store import (
+    EXPECTED_MIN_VECTOR_CHUNKS,
+    close_pgvector_pool,
+    probe_pgvector_health,
+)
 from src.rag.sql_engine import execute_safe_sql
+from src.rag.vector_store import load_local_legal_chunks, resolve_vector_store_backend
 from src.ui.gradio_app import create_gradio_blocks
 from src.ui.rate_limiter import (
     GlobalBudgetRateLimiter,
@@ -199,7 +205,9 @@ class HealthResponse(BaseModel):
     sqlite_ok: bool
     ter_rows: int
     klu_rows: int
-    faiss_ok: bool
+    vector_store_backend: str = "local"
+    vector_store_ok: bool = True
+    vector_chunks: int = 0
     graph_ready: bool
     checkpointer_backend: str = "sqlite"
     checkpointer_ok: bool = True
@@ -233,12 +241,6 @@ class ChatResponse(BaseModel):
     node_trajectory: list[str] = Field(default_factory=list)
 
 
-def _resolve_faiss_dir() -> Path:
-    settings = get_settings()
-    p = settings.faiss_index_path
-    return (p if p.is_absolute() else PROJECT_ROOT / p).resolve()
-
-
 def create_app(
     *,
     custom_graph: Any = None,
@@ -263,18 +265,24 @@ def create_app(
         if custom_graph is not None:
             application.state.checkpointer = None
             application.state.checkpointer_backend = "custom"
+            application.state.vector_store_backend = "local"
             application.state.pajak_graph = custom_graph
             yield
             return
         backend = resolve_checkpointer_backend(settings=settings)
-        async with open_checkpointer() as checkpointer:
-            application.state.checkpointer = checkpointer
-            application.state.checkpointer_backend = backend
-            application.state.pajak_graph = build_pajak_graph(
-                checkpointer=checkpointer,
-                enable_reflection=True,
-            )
-            yield
+        vs_backend = resolve_vector_store_backend(settings=settings)
+        try:
+            async with open_checkpointer() as checkpointer:
+                application.state.checkpointer = checkpointer
+                application.state.checkpointer_backend = backend
+                application.state.vector_store_backend = vs_backend
+                application.state.pajak_graph = build_pajak_graph(
+                    checkpointer=checkpointer,
+                    enable_reflection=True,
+                )
+                yield
+        finally:
+            close_pgvector_pool()
 
     app = FastAPI(
         title="PajakAI Copilot API",
@@ -315,9 +323,15 @@ def create_app(
             if custom_graph is not None
             else resolve_checkpointer_backend(settings=settings)
         )
+        default_vs_backend = (
+            "local"
+            if custom_graph is not None
+            else resolve_vector_store_backend(settings=settings)
+        )
         cp_backend = str(getattr(app.state, "checkpointer_backend", default_backend))
+        vs_backend = str(getattr(app.state, "vector_store_backend", default_vs_backend))
         cp_obj = getattr(app.state, "checkpointer", None)
-        cache_key = (cp_backend, id(cp_obj))
+        cache_key = (cp_backend, vs_backend, id(cp_obj))
         now = time.monotonic()
 
         if (
@@ -343,32 +357,65 @@ def create_app(
         except Exception:
             sqlite_ok = False
 
-        faiss_dir = _resolve_faiss_dir()
-        faiss_ok = (faiss_dir / "index.faiss").is_file() and (faiss_dir / "index.pkl").is_file()
         graph_ready = _get_graph() is not None
+        cp_pool = getattr(cp_obj, "conn", None)
 
         checkpointer_ok = True
-        if cp_backend == "postgres":
-            cp_pool = getattr(cp_obj, "conn", None)
+        vector_store_ok = False
+        vector_chunks = 0
+
+        if cp_backend == "postgres" and vs_backend == "pgvector":
+            # Gabungkan probe checkpointer & pgvector dalam 1 koneksi agar hemat CU Neon
             if cp_pool is not None and hasattr(cp_pool, "connection"):
                 try:
                     async with cp_pool.connection(timeout=5.0) as conn, conn.cursor() as cur:
                         await cur.execute("SELECT 1;")
                         row = await cur.fetchone()
                         checkpointer_ok = bool(row and row[0] == 1)
+                        await cur.execute("SELECT COUNT(*) FROM legal_chunks;")
+                        cnt_row = await cur.fetchone()
+                        vector_chunks = int(cnt_row[0]) if cnt_row else 0
+                        vector_store_ok = vector_chunks >= EXPECTED_MIN_VECTOR_CHUNKS
                 except Exception:
                     checkpointer_ok = False
+                    vector_store_ok = False
             else:
                 checkpointer_ok = False
+                vector_store_ok = False
+        else:
+            if cp_backend == "postgres":
+                if cp_pool is not None and hasattr(cp_pool, "connection"):
+                    try:
+                        async with cp_pool.connection(timeout=5.0) as conn, conn.cursor() as cur:
+                            await cur.execute("SELECT 1;")
+                            row = await cur.fetchone()
+                            checkpointer_ok = bool(row and row[0] == 1)
+                    except Exception:
+                        checkpointer_ok = False
+                else:
+                    checkpointer_ok = False
 
-        healthy = sqlite_ok and faiss_ok and graph_ready and checkpointer_ok
+            if vs_backend == "pgvector":
+                vector_store_ok, vector_chunks = await asyncio.to_thread(probe_pgvector_health)
+            else:
+                try:
+                    chunks = load_local_legal_chunks()
+                    vector_chunks = len(chunks)
+                    vector_store_ok = vector_chunks >= EXPECTED_MIN_VECTOR_CHUNKS
+                except Exception:
+                    vector_chunks = 0
+                    vector_store_ok = False
+
+        healthy = sqlite_ok and vector_store_ok and graph_ready and checkpointer_ok
         payload = HealthResponse(
             status="ok" if healthy else "degraded",
             app_env=settings.app_env,
             sqlite_ok=sqlite_ok,
             ter_rows=ter_rows,
             klu_rows=klu_rows,
-            faiss_ok=faiss_ok,
+            vector_store_backend=vs_backend,
+            vector_store_ok=vector_store_ok,
+            vector_chunks=vector_chunks,
             graph_ready=graph_ready,
             checkpointer_backend=cp_backend,
             checkpointer_ok=checkpointer_ok,
