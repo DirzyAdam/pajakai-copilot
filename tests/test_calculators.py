@@ -1,4 +1,4 @@
-"""Unit test kalkulator PPh 21 deterministik, skema Pydantic, & 4 prompt 7 bagian."""
+"""Unit test kalkulator PPh 21 deterministik, skema Pydantic, & 3 prompt 7 bagian."""
 
 from __future__ import annotations
 
@@ -17,7 +17,9 @@ from src.schemas import (
 )
 from src.tools.calculators import (
     TaxValidationError,
+    calculate_pph21_bukan_pegawai,
     calculate_pph21_december_reconciliation,
+    calculate_pph21_pegawai_tidak_tetap_harian,
     calculate_pph21_ter_monthly,
     evaluate_dtp_2026_eligibility,
 )
@@ -209,11 +211,135 @@ class TestDTP2026EligibilityCalculator:
         assert tuan_b.pph21_ditanggung_pemerintah == 900_000
         assert tuan_b.take_home_pay_bersih == 15_000_000
 
+    def test_dtp_2026_non_permanent_and_bukan_pegawai_rules(self) -> None:
+        # Contoh 4 Lampiran PMK 105/2025 (hlm. 43): KLU 31001, Rp 5 jt / 10 hari = Rp 500 rb/hr
+        tuan_e = evaluate_dtp_2026_eligibility(
+            5_000_000,
+            None,
+            "31001",
+            subjek_pajak="pegawai_tidak_tetap",
+            skema_pembayaran="mingguan_satuan_borongan",
+            jumlah_hari_kerja=10,
+            is_upah_per_hari=False,
+        )
+        assert tuan_e.is_eligible_dtp is True
+        assert tuan_e.batas_maksimal_bruto_dtp == 500_000
+        assert tuan_e.pph21_ditanggung_pemerintah_per_hari == 2_500
+        assert tuan_e.pph21_ditanggung_pemerintah == 25_000
+        assert tuan_e.pph21_dipotong_pegawai == 0
+        assert tuan_e.take_home_pay_bersih == 5_000_000
+
+        # Batas Rp 500.001/hari -> TIDAK LAYAK DTP 2026 (Pasal 4 ayat (3))
+        over_daily = evaluate_dtp_2026_eligibility(
+            500_001,
+            None,
+            "31001",
+            subjek_pajak="pegawai_tidak_tetap",
+            skema_pembayaran="harian",
+        )
+        assert over_daily.is_klu_eligible is True
+        assert over_daily.is_salary_eligible is False
+        assert over_daily.is_eligible_dtp is False
+        assert over_daily.pph21_dipotong_pegawai == 2_500
+
+        # Bukan Pegawai / Freelancer -> selalu TIDAK LAYAK (Pasal 4 ayat (1) PMK 105/2025)
+        freelancer_dtp = evaluate_dtp_2026_eligibility(
+            7_000_000,
+            None,
+            "13111",
+            subjek_pajak="bukan_pegawai",
+            skema_pembayaran="per_proyek_jasa",
+        )
+        assert freelancer_dtp.is_eligible_dtp is False
+        assert freelancer_dtp.pph21_ditanggung_pemerintah == 0
+        assert freelancer_dtp.pph21_dipotong_pegawai == 175_000
+        assert freelancer_dtp.take_home_pay_bersih == 6_825_000
+
+
+class TestNonPermanentDailyCalculator:
+    """Pengujian kalkulator PPh 21 Pegawai Tidak Tetap (TER Harian & Pasal 17 > 2,5 jt)."""
+
+    @pytest.mark.parametrize(
+        ("bruto", "hari", "per_hari", "exp_skema", "exp_daily", "exp_total"),
+        [
+            (210_000, 1, True, "ter_harian_0", 0, 0),
+            (450_000, 1, True, "ter_harian_0", 0, 0),
+            (4_500_000, 10, False, "ter_harian_0", 0, 0),  # Lampiran IV.1.2 (Tuan L)
+            (450_001, 1, True, "ter_harian_0_5", 2_250, 2_250),
+            (500_000, 20, True, "ter_harian_0_5", 2_500, 50_000),  # Lampiran IV.1.1 (Tuan K)
+            (2_500_000, 1, True, "ter_harian_0_5", 12_500, 12_500),
+            (2_500_001, 1, True, "pasal17_50_persen_harian", 62_500, 62_500),
+            (3_000_000, 1, True, "pasal17_50_persen_harian", 75_000, 75_000),  # Lampiran IV.1.3
+            (15_000_000, 5, False, "pasal17_50_persen_harian", 75_000, 375_000),  # Lampiran IV.1.4
+        ],
+    )
+    def test_daily_and_borongan_worked_examples(
+        self,
+        bruto: int,
+        hari: int,
+        per_hari: bool,
+        exp_skema: str,
+        exp_daily: int,
+        exp_total: int,
+    ) -> None:
+        res = calculate_pph21_pegawai_tidak_tetap_harian(
+            bruto, jumlah_hari_kerja=hari, is_upah_per_hari=per_hari
+        )
+        assert res.skema_tarif == exp_skema
+        assert res.pph21_per_hari == exp_daily
+        assert res.pph21_total == exp_total
+        assert res.take_home_pay_total == res.total_bruto - exp_total
+
+    def test_daily_validation_rejects_negative_and_zero_days(self) -> None:
+        with pytest.raises(TaxValidationError):
+            calculate_pph21_pegawai_tidak_tetap_harian(-100_000)
+        with pytest.raises(TaxValidationError):
+            calculate_pph21_pegawai_tidak_tetap_harian(500_000, jumlah_hari_kerja=0)
+
+
+class TestNonEmployeeCalculator:
+    """Pengujian kalkulator PPh 21 Bukan Pegawai / Freelancer (PMK 168/2023 Lampiran V)."""
+
+    def test_official_pmk_168_2023_lampiran_v_worked_examples(self) -> None:
+        # Contoh V.3 (Tuan T): perbaikan komputer Rp 7 jt -> DPP 3,5 jt -> 5% = Rp 175.000
+        tuan_t = calculate_pph21_bukan_pegawai(7_000_000)
+        assert tuan_t.dpp_50_persen == 3_500_000
+        assert tuan_t.pph21_terutang == 175_000
+        assert tuan_t.tarif_efektif_persen == 2.5
+        assert tuan_t.take_home_pay_estimasi == 6_825_000
+
+        # Contoh V.1 (Tuan U): pengacara Rp 400 jt -> DPP 200 jt -> 3 jt + 21 jt = Rp 24.000.000
+        tuan_u = calculate_pph21_bukan_pegawai(400_000_000)
+        assert tuan_u.dpp_50_persen == 200_000_000
+        assert len(tuan_u.breakdown_lapisan) == 2
+        assert tuan_u.pph21_terutang == 24_000_000
+
+        # Contoh V.4 (Tuan V): jasa AC Rp 10 jt minus biaya Rp 5,5 jt -> DPP 2,25 jt -> Rp 112.500
+        tuan_v = calculate_pph21_bukan_pegawai(10_000_000, biaya_pengurang_jasa=5_500_000)
+        assert tuan_v.bruto_dasar == 4_500_000
+        assert tuan_v.dpp_50_persen == 2_250_000
+        assert tuan_v.pph21_terutang == 112_500
+
+        # Jasa katering: bruto penuh tanpa pengurang (Pasal 12 ayat (4) huruf a)
+        katering = calculate_pph21_bukan_pegawai(
+            10_000_000, biaya_pengurang_jasa=5_500_000, is_jasa_katering=True
+        )
+        assert katering.bruto_dasar == 10_000_000
+        assert katering.pph21_terutang == 250_000
+
+        # Kasus Rp 210.000 sebagai Bukan Pegawai -> 5% x 105.000 = Rp 5.250
+        micro = calculate_pph21_bukan_pegawai(210_000)
+        assert micro.pph21_terutang == 5_250
+
+    def test_non_employee_rejects_excessive_deduction(self) -> None:
+        with pytest.raises(TaxValidationError):
+            calculate_pph21_bukan_pegawai(5_000_000, biaya_pengurang_jasa=6_000_000)
+
 
 class TestGoldenDatasetExactSynchronization:
-    """Verifikasi silang selisih Rp 0 antara 20 kasus numerik Golden Dataset dan kalkulator."""
+    """Verifikasi silang selisih Rp 0 antara 29 kasus numerik Golden Dataset dan kalkulator."""
 
-    def test_all_20_numeric_golden_cases_match_calculators_zero_diff(self) -> None:
+    def test_all_numeric_golden_cases_match_calculators_zero_diff(self) -> None:
         cases = json.loads(GOLDEN_PATH.read_text(encoding="utf-8"))
         checked = 0
         for case in cases:
@@ -226,6 +352,26 @@ class TestGoldenDatasetExactSynchronization:
                 assert res.kategori_ter == ref["expected_kategori_ter"], case["id"]
                 assert res.tarif_ter_persen == ref["expected_ter_rate"], case["id"]
                 assert res.pph21_bulanan == ref["expected_pph21"], case["id"]
+                checked += 1
+
+            elif calc_type == "ter_daily":
+                res = calculate_pph21_pegawai_tidak_tetap_harian(
+                    meta["penghasilan_bruto"],
+                    jumlah_hari_kerja=meta.get("jumlah_hari_kerja", 1),
+                    is_upah_per_hari=meta.get("is_upah_per_hari", True),
+                )
+                assert res.pph21_total == ref["expected_pph21"], case["id"]
+                if "expected_pph21_per_hari" in ref:
+                    assert res.pph21_per_hari == ref["expected_pph21_per_hari"], case["id"]
+                checked += 1
+
+            elif calc_type == "bukan_pegawai":
+                res = calculate_pph21_bukan_pegawai(
+                    meta["penghasilan_bruto"],
+                    biaya_pengurang_jasa=meta.get("biaya_pengurang_jasa", 0),
+                    is_jasa_katering=meta.get("is_jasa_katering", False),
+                )
+                assert res.pph21_terutang == ref["expected_pph21"], case["id"]
                 checked += 1
 
             elif calc_type == "december_reconciliation":
@@ -247,11 +393,31 @@ class TestGoldenDatasetExactSynchronization:
                     kode_klu=meta["kode_klu"],
                 )
                 assert res.is_eligible_dtp == ref["expected_dtp_eligible"], case["id"]
+                assert res.simulasi_ter is not None
                 assert res.simulasi_ter.tarif_ter_persen == ref["expected_ter_rate"], case["id"]
                 assert res.simulasi_ter.pph21_bulanan == ref["expected_pph21"], case["id"]
                 checked += 1
 
-        assert checked == 20
+            elif calc_type in ("dtp_2026_non_permanent", "dtp_2026_bukan_pegawai"):
+                res = evaluate_dtp_2026_eligibility(
+                    bruto_tetap_teratur=meta["penghasilan_bruto"],
+                    status_ptkp=None,
+                    kode_klu=meta["kode_klu"],
+                    subjek_pajak=meta["subjek_pajak"],
+                    skema_pembayaran=meta["skema_pembayaran"],
+                    jumlah_hari_kerja=meta.get("jumlah_hari_kerja", 1),
+                    is_upah_per_hari=meta.get("is_upah_per_hari", True),
+                )
+                assert res.is_eligible_dtp == ref["expected_dtp_eligible"], case["id"]
+                actual_tax = (
+                    res.pph21_ditanggung_pemerintah
+                    if res.is_eligible_dtp
+                    else res.pph21_dipotong_pegawai
+                )
+                assert actual_tax == ref["expected_pph21"], case["id"]
+                checked += 1
+
+        assert checked == 29
 
 
 class TestSchemasAndModularPrompts:

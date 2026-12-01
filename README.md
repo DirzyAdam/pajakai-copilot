@@ -1,6 +1,6 @@
 # PajakAI Copilot
 
-**Asisten AI *agentic* untuk simulasi dan verifikasi PPh 21 Pegawai Tetap Indonesia (PP 58/2023, PMK 168/2023, & Insentif DTP 2026 PMK 105/2025) dengan kalkulasi Python deterministik (0% kesalahan aritmetika), *Hybrid RAG*, dan sitasi pasal teraudit.**
+**Asisten AI *agentic* untuk simulasi dan verifikasi PPh 21 Orang Pribadi Indonesia — mencakup Pegawai Tetap, Pegawai Tidak Tetap / Pekerja Lepas, dan Bukan Pegawai / Freelancer (PP 58/2023, PMK 168/2023, & Insentif DTP 2026 PMK 105/2025) dengan kalkulasi Python deterministik (0% kesalahan aritmetika), *Hybrid RAG*, dan sitasi pasal teraudit.**
 
 [![Quality & Eval Gate](https://github.com/DirzyAdam/pajakai-copilot/actions/workflows/eval_ci.yml/badge.svg)](https://github.com/DirzyAdam/pajakai-copilot/actions/workflows/eval_ci.yml)
 [![Live Demo](https://img.shields.io/badge/Live_Demo-Google_Cloud_Run-059669?logo=googlecloud&logoColor=white)](https://pajakai-copilot-708194695936.asia-east1.run.app)
@@ -8,14 +8,14 @@
 [![LangGraph + LangSmith](https://img.shields.io/badge/Agentic-LangGraph_%2B_LangSmith-1C3C3C)](https://www.langchain.com/langgraph)
 [![Neon pgvector + FTS](https://img.shields.io/badge/Vector_DB-Neon_pgvector_%2B_FTS_RRF-00E599?logo=postgresql&logoColor=white)](DECISIONS.md#adr-009-migrasi-semantic-rag-ke-unified-neon-postgresql-pgvector-hnsw--stemmer-indonesia-tsvector-hybrid-rrf--strict-zero-faiss-docker)
 [![Remote MCP Server](https://img.shields.io/badge/Protocol-Remote_MCP_Server-EA580C)](https://pajakai-copilot-708194695936.asia-east1.run.app/gradio_api/mcp/)
-[![Tests](https://img.shields.io/badge/Tests-142_Passed-10B981)](tests/)
+[![Tests](https://img.shields.io/badge/Tests-158_Passed-10B981)](tests/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-2563EB.svg)](LICENSE)
 
 [**🚀 Live Demo (Cloud Run)**](https://pajakai-copilot-708194695936.asia-east1.run.app) · [**📄 Swagger API Docs (`/docs`)**](https://pajakai-copilot-708194695936.asia-east1.run.app/docs) · [**🎬 Video Walkthrough (2 Menit)**](#demo-visual--inspeksi-trace-langsmith) · [**🔍 LangSmith Public Traces**](#evaluasi-kuantitatif-3-lapis-langsmith) · [**📐 Architecture Decisions**](DECISIONS.md)
 
 | Akurasi Nominal (`45 Kasus`) | Routing & Keamanan SQL/Prompt | Persistensi Multi-Turn | Rata-rata Biaya / Turn | Automated Test Gate | Biaya Hosting Cloud |
 | :---: | :---: | :---: | :---: | :---: | :---: |
-| **100,00%** *(vs 57,14% Naive RAG)* | **100,00%** | **5/5 PASS** *(Neon Postgres)* | **\$0,00093** | **142 Tests** *(\$0 CI)* | **\$0/bulan** *(Cloud Run + Neon)* |
+| **100,00%** *(vs 57,14% Naive RAG)* | **100,00%** | **5/5 PASS** *(Neon Postgres)* | **\$0,00093** | **158 Tests** *(\$0 CI)* | **\$0/bulan** *(Cloud Run + Neon)* |
 
 > **Disclaimer:** PajakAI Copilot bersifat edukatif untuk simulasi dan verifikasi referensi regulasi publik, bukan nasihat hukum atau pajak resmi yang mengikat. Dilarang memasukkan NIK, NPWP, nama lengkap, atau data pribadi asli.
 
@@ -80,7 +80,7 @@ flowchart LR
         MW["ASGI Security Middleware<br/>(OWASP Headers · Max 64KB · Burst 429 · Anti-XFF)"]
         API["FastAPI (/health · /docs · /api/v1/chat)"]
         UI["Gradio 6.32 UI (path='/')<br/>Theme Emerald-Slate + gr.BrowserState"]
-        MCP["Remote MCP Server<br/>(/gradio_api/mcp/ · 4 Public Tools Fast Path)"]
+        MCP["Remote MCP Server<br/>(/gradio_api/mcp/ · 6 Public Tools Fast Path)"]
     end
 
     subgraph Core["Mesin Orkestrasi, Unified Data & Observabilitas"]
@@ -115,7 +115,7 @@ Seluruh perubahan arsitektur divalidasi secara kuantitatif pada dataset **`pajak
 | **`v2-full-langgraph-reflection`** | **100,00%** | **96,14%** | **97,49%** | **100,00%** | **100,00%** | **100,00%** | **100,00%** | **30,91s** | **\$0,00093** |
 
 - **Simulasi Multi-Turn (`openevals.simulators` + checkpointer):** **`5/5 PASS (100%)`** (`mt-01` s.d. `mt-05`).
-- **CI/CD Quality Gate ([.github/workflows/eval_ci.yml](.github/workflows/eval_ci.yml)):** Job 1 (`ruff` + **142 tes otomatis**, \$0 LLM) & Job 2 (LangSmith 13 kasus kritis) berjalan otomatis pada *Pull Request* ke `main`.
+- **CI/CD Quality Gate ([.github/workflows/eval_ci.yml](.github/workflows/eval_ci.yml)):** Job 1 (`ruff` + **158 tes otomatis**, \$0 LLM) & Job 2 (LangSmith 13 kasus kritis) berjalan otomatis pada *Pull Request* ke `main`.
 
 ### Inspeksi *Public Trace* LangSmith (Kasus Sintetis — Tanpa Login)
 
@@ -140,8 +140,8 @@ Klik tautan berikut untuk melihat *execution tree* penuh (input, *parallel fan-o
 | Lapisan | Teknologi & Implementasi |
 | :--- | :--- |
 | **Orkestrasi Agentic** | LangGraph `StateGraph` (*Router* + *Parallel Fan-Out* + *Code Delegation* `Decimal` + *Hybrid Reflection*) dengan *Hybrid Model Routing* (Google Gemini primary + Groq *cross-provider fallback*) |
-| **Hybrid RAG & Regulasi** | **Structured RAG:** SQLite *read-only* 3 lapis `sqlglot` (`data/pajak.db`: 8 PTKP, 125 TER A/B/C, 5 Pasal 17, 133 KLU DTP 2026) · **Semantic + Lexical RAG:** **Unified Neon PostgreSQL (`pgvector` HNSW 768-dim + `tsvector` GIN Hybrid RRF)** dengan stemmer Bahasa Indonesia **`PySastrawi`**, *TTL result cache* 5 menit, & *fallback* FTS-only saat 429 (BM25 lokal offline via `data/legal_chunks.json` untuk CI \$0) |
-| **Antarmuka & Protokol** | FastAPI (`/health`, `/docs`, `/api/v1/chat` JSON/SSE) + Gradio 6.32 UI Fintech (*streaming v2*, KaTeX math, Riwayat Chat privat `gr.BrowserState`) + Remote MCP Server 4 *tools* (`/gradio_api/mcp/`) |
+| **Hybrid RAG & Regulasi** | **Structured RAG:** SQLite *read-only* 3 lapis `sqlglot` (`data/pajak.db`: 8 PTKP, 125 TER Bulanan A/B/C, 2 TER Harian D, 5 Pasal 17, 133 KLU DTP 2026) · **Semantic + Lexical RAG:** **Unified Neon PostgreSQL (`pgvector` HNSW 768-dim + `tsvector` GIN Hybrid RRF)** dengan stemmer Bahasa Indonesia **`PySastrawi`**, *TTL result cache* 5 menit, & *fallback* FTS-only saat 429 (BM25 lokal offline via `data/legal_chunks.json` untuk CI \$0) |
+| **Antarmuka & Protokol** | FastAPI (`/health`, `/docs`, `/api/v1/chat` JSON/SSE) + Gradio 6.32 UI Fintech (*streaming v2*, KaTeX math, Riwayat Chat privat `gr.BrowserState`, 4 Sub-Tab Kalkulator Cepat `\$0 LLM`) + Remote MCP Server 6 *tools* (`/gradio_api/mcp/`) |
 | **Persistensi & Deployment** | Unified Neon Free Postgres (`AsyncPostgresSaver` + `pgvector` `legal_chunks`, `min_size=0` ramah *auto-suspend*) / `AsyncSqliteSaver` (lokal), multi-stage non-root *zero-pickle* `Dockerfile`, `docker-compose.yml`, & runbook [Google Cloud Run](docs/DEPLOYMENT_CLOUD_RUN.md) |
 | **Keamanan & Anti-Bill-Shock** | Anti-*XFF spoofing* (`TRUST_PROXY_HOPS=1`), kuota per-IP (`15/jam` demo, `60/jam` BYOK) + kuota global (`120/jam`, `400/hari`), isolasi keras BYOK (*zero-leak* `gr.State`), OWASP security headers, *zero pickle* (0% CWE-502), *right-to-erasure* `adelete_thread()`, & redaksi PII Indonesia pada *trace* LangSmith |
 
@@ -149,7 +149,7 @@ Klik tautan berikut untuk melihat *execution tree* penuh (input, *parallel fan-o
 
 ## Integrasi Remote MCP Server (Cursor & Claude Desktop)
 
-PajakAI Copilot mengekspos tepat **4 *public MCP tools*** bertipe ketat (`hitung_pph21_ter`, `hitung_rekonsiliasi_desember`, `cek_kelayakan_dtp_2026`, `cari_pasal_pph21`) yang dapat langsung dihubungkan ke **Cursor** atau **Claude Desktop** melalui server produksi Cloud Run:
+PajakAI Copilot mengekspos tepat **6 *public MCP tools*** bertipe ketat (`hitung_pph21_ter`, `hitung_rekonsiliasi_desember`, `cek_kelayakan_dtp_2026`, `hitung_pph21_pegawai_tidak_tetap`, `hitung_pph21_bukan_pegawai`, `cari_pasal_pph21`) yang dapat langsung dihubungkan ke **Cursor** atau **Claude Desktop** melalui server produksi Cloud Run:
 
 ```json
 {
@@ -192,7 +192,7 @@ Endpoint lokal: **Web UI** `http://127.0.0.1:8000/` · **Swagger API** `http://1
 
 ### 3. Verifikasi, Pengujian & Evaluasi
 ```powershell
-# Linter ketat & seluruh 142 unit, red-team security, API, MCP, pgvector, deployment, & integrity test ($0 LLM)
+# Linter ketat & seluruh 158 unit, red-team security, API, MCP, pgvector, deployment, & integrity test ($0 LLM)
 uv run ruff check src scripts evals tests
 uv run pytest -m "not langsmith" -v
 
@@ -214,10 +214,10 @@ uv run python evals/run_experiment.py --experiment all --subset full --multiturn
 
 ```text
 pajakai-copilot/
-├── .github/workflows/eval_ci.yml   # CI/CD 2-Job: Lint + 142 Tests ($0) & LangSmith Eval Gate
+├── .github/workflows/eval_ci.yml   # CI/CD 2-Job: Lint + 158 Tests ($0) & LangSmith Eval Gate
 ├── data/
 │   ├── raw_pdfs/                   # 3 PDF resmi: PP 58/2023, PMK 168/2023, PMK 105/2025
-│   ├── seed_csv/                   # 4 CSV terkurasi (PTKP, 125 TER, Pasal 17, 133 KLU DTP)
+│   ├── seed_csv/                   # 5 CSV terkurasi (PTKP, 125 TER Bulanan, 2 TER Harian, Pasal 17, 133 KLU DTP)
 │   ├── pajak.db                    # Database SQLite read-only hasil build_sqlite.py (94 KB)
 │   └── legal_chunks.json           # 305 chunk regulasi UTF-8 murni (0 pickle, untuk CI/dev offline)
 ├── docs/
@@ -237,7 +237,7 @@ pajakai-copilot/
 ├── scripts/                        # extract_seed_csvs.py, migrate_postgres.py, verify_system.py, & smoke_test_deployment.py
 ├── Dockerfile                      # Multi-stage non-root zero-pickle container (uv -> python:3.12-slim)
 ├── docker-compose.yml              # Simulasi produksi lokal (APP_ENV=production + Neon Postgres)
-├── DECISIONS.md                    # Architecture Decision Records (ADR-001 s.d. ADR-009)
+├── DECISIONS.md                    # Architecture Decision Records (ADR-001 s.d. ADR-010)
 ├── LICENSE                         # MIT License
 └── pyproject.toml                  # Dependensi terkunci uv, metadata paket, & aturan Ruff/Pytest
 ```
@@ -246,7 +246,7 @@ pajakai-copilot/
 
 ## Batasan Saat Ini (Known Limitations)
 
-- **Cakupan Subjek Pajak:** Difokuskan pada **PPh 21 Pegawai Tetap** (TER Bulanan PP 58/2023, Rekonsiliasi Desember PMK 168/2023, & Insentif DTP 2026 PMK 105/2025); belum mencakup Pegawai Tidak Tetap, Bukan Pegawai, PPN, PPh Badan, maupun integrasi langsung Coretax/e-Bupot DJP.
+- **Cakupan Subjek Pajak:** Difokuskan pada **PPh 21 Orang Pribadi** — mencakup **Pegawai Tetap** (TER Bulanan PP 58/2023 & Rekonsiliasi Desember PMK 168/2023), **Pegawai Tidak Tetap / Pekerja Lepas** (TER Harian, upah mingguan/satuan/borongan, bulanan, & DTP 2026 PMK 105/2025), serta **Bukan Pegawai / Freelancer** (imbalan jasa 50% × Tarif Pasal 17); belum mencakup PPN, PPh Badan, PPh Final UMKM 0,5%, pajak kripto, BPHTB, maupun integrasi langsung Coretax/e-Bupot DJP.
 - **Referensi Kurs Valas (ECB vs Kurs Pajak KMK):** Konversi gaji valuta asing menggunakan kurs referensi harian ECB via Frankfurter API untuk simulasi cepat gratis; pemotongan pajak resmi di Indonesia wajib mengacu pada **Kurs Pajak mingguan KMK** Kementerian Keuangan (antarmuka `FXConversionResult` dirancang modular untuk integrasi sumber KMK pada skenario *enterprise* — lihat [ADR-004](DECISIONS.md#adr-004-code-delegation-python-berpresisi-decimal--frankfurter-fx-api-wrapper)).
 - **Cold Start Serverless:** Pada konfigurasi \$0/bulan (`--min-instances=0` di Google Cloud Run `asia-east1` & *auto-suspend* Neon Postgres), permintaan pertama setelah kontainer *idle* memerlukan jeda bangun awal beberapa detik.
 
@@ -254,5 +254,5 @@ pajakai-copilot/
 
 ## Dokumentasi Arsitektur & Lisensi
 
-- Catatan lengkap seluruh keputusan desain & *trade-off* tersedia di [**DECISIONS.md**](DECISIONS.md) (ADR-001 s.d. ADR-009).
+- Catatan lengkap seluruh keputusan desain & *trade-off* tersedia di [**DECISIONS.md**](DECISIONS.md) (ADR-001 s.d. ADR-010).
 - Dirilis di bawah lisensi [**MIT License**](LICENSE).

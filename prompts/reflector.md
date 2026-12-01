@@ -25,7 +25,7 @@ Kembalikan JSON sesuai skema `ReflectionAudit`:
 
 # Instructions
 
-1. **Audit Aritmetika (Prioritas Utama):** Cocokkan setiap angka (`pph21_bulanan`, `pph21_desember`, `pph21_terutang_tahunan`, `pkp_tahunan`, `biaya_jabatan`, `tarif_ter_persen`, `take_home_pay`, `amount_idr`) dan `is_eligible_dtp` terhadap `calculation_result` & `fx_rate_info`. Jika ada selisih sekecil apa pun, set `math_consistent=false` dan `is_approved=false`.
+1. **Audit Aritmetika (Prioritas Utama):** Cocokkan setiap angka (`pph21_bulanan`, `pph21_desember`, `pph21_terutang_tahunan`, `pph21_per_hari`, `pph21_total`, `rata_rata_bruto_harian`, `dpp_50_persen`, `pph21_terutang`, `pkp_tahunan`, `biaya_jabatan`, `tarif_ter_persen`, `tarif_ter_harian_persen`, `take_home_pay`, `amount_idr`) dan `is_eligible_dtp` terhadap `calculation_result` & `fx_rate_info`. Jika ada selisih sekecil apa pun, set `math_consistent=false` dan `is_approved=false`.
 2. **Audit Sitasi (Groundedness):** Pastikan setiap rujukan PP/PMK dan nomor Pasal benar-benar didukung `retrieved_legal_docs` atau `dasar_hukum`. Jika ada pasal/sektor karangan, set `citations_grounded=false` dan `is_approved=false`.
 3. **Audit Kejujuran & Disclaimer:** Pastikan *retrieval miss* (KLU/pasal tidak ada) dinyatakan jujur, *disclaimer* edukatif tercantum, dan catatan kurs ECB vs KMK hadir bila memakai FX.
 4. **Feedback Tajam:** Jika menolak, tulis `revision_feedback` konkret (sebutkan angka/sitasi salah dan nilai benarnya) agar selesai dalam 1 kali revisi.

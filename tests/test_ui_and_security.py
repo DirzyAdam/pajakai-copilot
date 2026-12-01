@@ -31,6 +31,7 @@ from src.ui.chat_history import (
 from src.ui.gradio_app import (
     _build_dec_handoff_prompt,
     _build_dtp_handoff_prompt,
+    _build_flex_handoff_prompt,
     _build_ter_handoff_prompt,
     _clear_all_history_sessions,
     _clear_byok_session,
@@ -43,6 +44,7 @@ from src.ui.gradio_app import (
     _purge_session_threads,
     _run_quick_december,
     _run_quick_dtp,
+    _run_quick_flex_panel,
     _run_quick_ter,
     _save_byok_session,
     _select_history_session,
@@ -51,6 +53,8 @@ from src.ui.gradio_app import (
 from src.ui.mcp_tools import (
     cari_pasal_pph21,
     cek_kelayakan_dtp_2026,
+    hitung_pph21_bukan_pegawai,
+    hitung_pph21_pegawai_tidak_tetap,
     hitung_pph21_ter,
     hitung_rekonsiliasi_desember,
 )
@@ -336,6 +340,8 @@ class TestMCPToolsAndQuickCalculators:
             "hitung_pph21_ter",
             "hitung_rekonsiliasi_desember",
             "cek_kelayakan_dtp_2026",
+            "hitung_pph21_pegawai_tidak_tetap",
+            "hitung_pph21_bukan_pegawai",
             "cari_pasal_pph21",
         }
 
@@ -494,6 +500,34 @@ class TestMCPToolsAndQuickCalculators:
             assert key in dtp
             assert key in dtp_doc
 
+        ptt = hitung_pph21_pegawai_tidak_tetap(210_000, 1, True)
+        ptt_doc = hitung_pph21_pegawai_tidak_tetap.__doc__ or ""
+        assert ptt["status"] == "ok" and ptt["pph21_per_hari"] == 0
+        for key in ("rata_rata_bruto_harian", "skema_tarif", "pph21_per_hari", "pph21_total"):
+            assert key in ptt
+            assert key in ptt_doc
+
+        bp = hitung_pph21_bukan_pegawai(7_000_000)
+        bp_doc = hitung_pph21_bukan_pegawai.__doc__ or ""
+        assert bp["status"] == "ok" and bp["pph21_terutang"] == 175_000
+        for key in ("bruto_dasar", "dpp_50_persen", "pph21_terutang", "tarif_efektif_persen"):
+            assert key in bp
+            assert key in bp_doc
+
+        # Sub-Tab 4 quick panel & handoff prompt (Pegawai Tidak Tetap & Bukan Pegawai)
+        ro_d, slip_d, json_d, *_ = _run_quick_flex_panel("harian", 210_000, 1, 0, False)
+        assert "Rp 210.000" in ro_d
+        assert "TER Harian" in slip_d
+        assert json_d["pph21_per_hari"] == 0
+
+        ro_b, slip_b, json_b, *_ = _run_quick_flex_panel("bukan_pegawai", 7_000_000, 1, 0, False)
+        assert "50% × Pasal 17" in ro_b
+        assert "Rp 175.000" in slip_b
+        assert json_b["pph21_terutang"] == 175_000
+        bp_handoff = _build_flex_handoff_prompt("bukan_pegawai", 7_000_000, 1, 0, False)
+        assert "Bukan Pegawai" in bp_handoff
+        assert "borongan" in _build_flex_handoff_prompt("borongan", 15_000_000, 5, 0, False)
+
     def test_markdown_and_latex_math_formatting_preserves_currency_and_code(self) -> None:
         # 1. Konfigurasi delimiter KaTeX hanya memakai delimiter non-ambigu (tanpa '$' tunggal)
         delims = {(d["left"], d["right"], d["display"]) for d in CHATBOT_LATEX_DELIMITERS}
@@ -617,7 +651,7 @@ class TestMCPToolsAndQuickCalculators:
         assert (blocks_a._id, "load") in all_triggers
         assert (bs_a[0]._id, "change") in all_triggers
 
-        # Pastikan public MCP tools tetap tepat 4 (tidak ada kebocoran event baru ke MCP)
+        # Pastikan public MCP tools tepat 6 (tidak ada kebocoran event internal UI ke MCP)
         public_fns = sorted(
             fn.api_name
             for fn in blocks_a.fns.values()
@@ -626,6 +660,8 @@ class TestMCPToolsAndQuickCalculators:
         assert public_fns == [
             "cari_pasal_pph21",
             "cek_kelayakan_dtp_2026",
+            "hitung_pph21_bukan_pegawai",
+            "hitung_pph21_pegawai_tidak_tetap",
             "hitung_pph21_ter",
             "hitung_rekonsiliasi_desember",
         ]
@@ -669,6 +705,7 @@ class TestFastAPIHybridEndpoints:
             h_data = r_health.json()
             assert h_data["status"] == "ok"
             assert h_data["ter_rows"] == 125
+            assert h_data["ter_daily_rows"] == 2
             assert h_data["klu_rows"] == 133
             assert h_data["vector_store_ok"] is True
             assert h_data["vector_chunks"] >= 300

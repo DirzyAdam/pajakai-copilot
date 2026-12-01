@@ -74,7 +74,8 @@ HERO_HEADER_HTML = """
         <span class="pajakai-pill-live">PPh 21 Agentic</span>
       </div>
       <div class="pajakai-subtitle">
-        Simulasi &amp; Verifikasi PPh 21 Pegawai Tetap · Kalkulasi Python Deterministik (0% Error)
+        Simulasi &amp; Verifikasi PPh 21 (Tetap, Tidak Tetap, &amp; Freelancer) ·
+        Kalkulasi Python Deterministik (0% Error)
       </div>
     </div>
   </div>
@@ -117,6 +118,7 @@ CHAT_WELCOME_PLACEHOLDER_HTML = """
   </p>
   <div class="pajakai-cap-row">
     <span class="pajakai-cap">📊 TER Bulanan &amp; THR</span>
+    <span class="pajakai-cap">🧑‍💻 Pekerja Lepas &amp; Freelancer</span>
     <span class="pajakai-cap">💱 Gaji Valas (USD/SGD/EUR)</span>
     <span class="pajakai-cap">🏭 Cek Insentif DTP 2026</span>
     <span class="pajakai-cap">📖 Verifikasi Pasal Resmi</span>
@@ -1428,6 +1430,216 @@ def render_december_slip_html(res: dict[str, Any]) -> str:
         f"<tr><td>PKP Setahun (dibulatkan ribuan penuh)</td><td>{format_idr(pkp)}</td></tr>"
         "</table>"
         f"{tier_block}"
+        f"<div class='pajakai-slip-foot'>Dasar Hukum: {dasar}</div>"
+        "</div>"
+    )
+
+
+def render_ter_daily_slip_html(res: dict[str, Any]) -> str:
+    """Render Kartu Slip PPh 21 Pegawai Tidak Tetap / Pekerja Lepas (TER Harian / Pasal 17)."""
+    total_bruto = int(res["total_bruto"])
+    hari = int(res["jumlah_hari_kerja"])
+    avg_daily = int(res["rata_rata_bruto_harian"])
+    pph_daily = int(res["pph21_per_hari"])
+    pph_total = int(res["pph21_total"])
+    thp_total = int(res["take_home_pay_total"])
+    skema = str(res["skema_tarif"])
+    tarif_ter = res.get("tarif_ter_harian_persen")
+    dpp_daily = res.get("dpp_harian")
+    catatan = html.escape(str(res.get("catatan_kepatuhan") or ""))
+    dasar = html.escape(str(res["dasar_hukum"]))
+
+    tax_pct = min(100.0, (pph_total / total_bruto * 100.0)) if total_bruto > 0 else 0.0
+    thp_pct = max(0.0, 100.0 - tax_pct) if total_bruto > 0 else 100.0
+
+    if skema == "ter_harian_0":
+        badge_cls = "pajakai-badge-emerald"
+        badge_txt = "TER Harian · 0,00%"
+        formula_html = (
+            f"Rata-rata harian {format_idr(avg_daily)} ≤ Rp 450.000 → "
+            f"PPh 21 = 0% × {format_idr(avg_daily)} = <strong>Rp 0</strong>"
+        )
+    elif skema == "ter_harian_0_5":
+        badge_cls = "pajakai-badge-amber"
+        badge_txt = f"TER Harian · {float(tarif_ter or 0.5):.2f}%"
+        formula_html = (
+            f"PPh 21/hari = 0,5% × {format_idr(avg_daily)} = "
+            f"<strong>{format_idr(pph_daily)}</strong>"
+            + (
+                f"<br/>Total ({hari} hari) = {format_idr(pph_daily)} × {hari} = "
+                f"<strong>{format_idr(pph_total)}</strong>"
+                if hari > 1
+                else ""
+            )
+        )
+    else:
+        badge_cls = "pajakai-badge-amber"
+        badge_txt = "Pasal 17 × 50% (> Rp 2,5 Jt/hr)"
+        formula_html = (
+            f"DPP Harian = 50% × {format_idr(avg_daily)} = {format_idr(int(dpp_daily or 0))}<br/>"
+            f"PPh 21/hari (Pasal 17) = <strong>{format_idr(pph_daily)}</strong>"
+            + (
+                f" × {hari} hari = <strong>{format_idr(pph_total)}</strong>"
+                if hari > 1
+                else ""
+            )
+        )
+
+    tier_rows_html = ""
+    for layer in res.get("breakdown_lapisan") or []:
+        tier_rows_html += (
+            f"<tr><td>Lapisan {int(layer['lapisan'])}</td>"
+            f"<td>{float(layer['tarif_persen']):.0f}%</td>"
+            f"<td>{format_idr(int(layer['pkp_terkena']))}</td>"
+            f"<td><strong>{format_idr(int(layer['pph21_lapisan']))}</strong></td></tr>"
+        )
+    tier_block = (
+        "<div class='pajakai-tier-wrap'>"
+        "<div class='pajakai-tier-title'>Rincian Lapisan Pasal 17 (Per Hari)</div>"
+        "<table class='pajakai-tier-table'>"
+        "<thead><tr><th>Lapisan</th><th>Tarif</th><th>DPP Terkena</th><th>PPh 21</th></tr></thead>"
+        f"<tbody>{tier_rows_html}</tbody></table></div>"
+        if tier_rows_html
+        else ""
+    )
+
+    return (
+        "<div class='pajakai-slip'>"
+        "<div class='pajakai-slip-head'>"
+        "<span class='pajakai-slip-title'>Slip PPh 21 Pegawai Tidak Tetap (Pekerja Lepas)</span>"
+        f"<span class='pajakai-badge {badge_cls}'>{badge_txt}</span>"
+        "</div>"
+        "<div class='pajakai-kpi-grid cols-3'>"
+        "<div class='pajakai-kpi highlight-amber'>"
+        "<div class='pajakai-kpi-lbl'>PPh 21 Per Hari</div>"
+        f"<div class='pajakai-kpi-val'>{format_idr(pph_daily)}</div>"
+        f"<div class='pajakai-kpi-sub'>Atas bruto {format_idr(avg_daily)}/hr</div>"
+        "</div>"
+        "<div class='pajakai-kpi highlight-sky'>"
+        f"<div class='pajakai-kpi-lbl'>Total PPh 21 ({hari} Hr)</div>"
+        f"<div class='pajakai-kpi-val'>{format_idr(pph_total)}</div>"
+        f"<div class='pajakai-kpi-sub'>Tarif efektif {tax_pct:.2f}% (tanpa PTKP)</div>"
+        "</div>"
+        "<div class='pajakai-kpi highlight-emerald'>"
+        "<div class='pajakai-kpi-lbl'>Estimasi Take-Home Pay</div>"
+        f"<div class='pajakai-kpi-val'>{format_idr(thp_total)}</div>"
+        f"<div class='pajakai-kpi-sub'>{thp_pct:.2f}% dari total upah</div>"
+        "</div>"
+        "</div>"
+        "<div class='pajakai-bar-wrap'>"
+        "<div class='pajakai-bar-track'>"
+        f"<div class='pajakai-seg-thp' style='width:{thp_pct:.2f}%'></div>"
+        f"<div class='pajakai-seg-tax' style='width:{tax_pct:.2f}%'></div>"
+        "</div>"
+        "<div class='pajakai-bar-legend'>"
+        f"<span><i class='pajakai-dot pajakai-seg-thp'></i>Take-Home Pay ({thp_pct:.2f}%)</span>"
+        f"<span><i class='pajakai-dot pajakai-seg-tax'></i>PPh 21 Dipotong ({tax_pct:.2f}%)</span>"
+        "</div>"
+        "</div>"
+        "<div class='pajakai-formula-box'>"
+        "<div class='pajakai-formula-lbl'>Rumus Deterministik (PP 58/2023 &amp; PMK 168/2023)</div>"
+        f"{formula_html}"
+        "</div>"
+        "<table class='pajakai-kv-table'>"
+        f"<tr><td>Total Penghasilan Bruto</td><td>{format_idr(total_bruto)}</td></tr>"
+        f"<tr><td>Jumlah Hari Kerja</td><td>{hari} hari</td></tr>"
+        f"<tr><td>Rata-Rata Bruto Harian</td><td>{format_idr(avg_daily)}/hari</td></tr>"
+        "<tr><td>Status PTKP</td><td>Tidak diperlukan (TER Harian / Pasal 17)</td></tr>"
+        "</table>"
+        f"{tier_block}"
+        f"<div class='pajakai-slip-note'><strong>Catatan Kepatuhan:</strong> {catatan}</div>"
+        f"<div class='pajakai-slip-foot'>Dasar Hukum: {dasar}</div>"
+        "</div>"
+    )
+
+
+def render_bukan_pegawai_slip_html(res: dict[str, Any]) -> str:
+    """Render Kartu Slip PPh 21 Bukan Pegawai / Freelancer / Tenaga Ahli (PMK 168/2023)."""
+    bruto = int(res["penghasilan_bruto"])
+    biaya = int(res.get("biaya_pengurang_jasa", 0))
+    is_katering = bool(res.get("is_jasa_katering", False))
+    bruto_dasar = int(res["bruto_dasar"])
+    dpp = int(res["dpp_50_persen"])
+    pph = int(res["pph21_terutang"])
+    thp = int(res["take_home_pay_estimasi"])
+    eff_pct = float(res["tarif_efektif_persen"])
+    catatan = html.escape(str(res.get("catatan_kepatuhan") or ""))
+    dasar = html.escape(str(res["dasar_hukum"]))
+
+    tax_pct = min(100.0, (pph / bruto * 100.0)) if bruto > 0 else 0.0
+    thp_pct = max(0.0, 100.0 - tax_pct) if bruto > 0 else 100.0
+
+    tier_rows_html = ""
+    for layer in res.get("breakdown_lapisan") or []:
+        tier_rows_html += (
+            f"<tr><td>Lapisan {int(layer['lapisan'])}</td>"
+            f"<td>{float(layer['tarif_persen']):.0f}%</td>"
+            f"<td>{format_idr(int(layer['pkp_terkena']))}</td>"
+            f"<td><strong>{format_idr(int(layer['pph21_lapisan']))}</strong></td></tr>"
+        )
+    tier_block = (
+        "<div class='pajakai-tier-wrap'>"
+        "<div class='pajakai-tier-title'>Rincian Tarif Progresif Pasal 17 atas DPP 50%</div>"
+        "<table class='pajakai-tier-table'>"
+        "<thead><tr><th>Lapisan</th><th>Tarif</th><th>DPP Terkena</th><th>PPh 21</th></tr></thead>"
+        f"<tbody>{tier_rows_html}</tbody></table></div>"
+        if tier_rows_html
+        else ""
+    )
+
+    deduction_row = (
+        f"<tr><td>Pengurang Biaya Tenaga Kerja / Material</td><td>-{format_idr(biaya)}</td></tr>"
+        if biaya > 0
+        else (
+            "<tr><td>Jenis Jasa</td><td>Jasa Katering (Bruto Penuh Tanpa Pengurang)</td></tr>"
+            if is_katering
+            else ""
+        )
+    )
+
+    return (
+        "<div class='pajakai-slip'>"
+        "<div class='pajakai-slip-head'>"
+        "<span class='pajakai-slip-title'>Slip PPh 21 Bukan Pegawai / Freelancer</span>"
+        f"<span class='pajakai-badge pajakai-badge-amber'>"
+        f"50% × Pasal 17 · Efektif {eff_pct:.2f}%</span>"
+        "</div>"
+        "<div class='pajakai-kpi-grid'>"
+        "<div class='pajakai-kpi highlight-amber'>"
+        "<div class='pajakai-kpi-lbl'>Potongan PPh 21 (Per Penerimaan)</div>"
+        f"<div class='pajakai-kpi-val'>{format_idr(pph)}</div>"
+        f"<div class='pajakai-kpi-sub'>Tarif efektif {eff_pct:.2f}% dari bruto (tanpa PTKP)</div>"
+        "</div>"
+        "<div class='pajakai-kpi highlight-emerald'>"
+        "<div class='pajakai-kpi-lbl'>Estimasi Take-Home Pay</div>"
+        f"<div class='pajakai-kpi-val'>{format_idr(thp)}</div>"
+        f"<div class='pajakai-kpi-sub'>{thp_pct:.2f}% dari imbalan bruto</div>"
+        "</div>"
+        "</div>"
+        "<div class='pajakai-bar-wrap'>"
+        "<div class='pajakai-bar-track'>"
+        f"<div class='pajakai-seg-thp' style='width:{thp_pct:.2f}%'></div>"
+        f"<div class='pajakai-seg-tax' style='width:{tax_pct:.2f}%'></div>"
+        "</div>"
+        "<div class='pajakai-bar-legend'>"
+        f"<span><i class='pajakai-dot pajakai-seg-thp'></i>Take-Home Pay ({thp_pct:.2f}%)</span>"
+        f"<span><i class='pajakai-dot pajakai-seg-tax'></i>PPh 21 Dipotong ({tax_pct:.2f}%)</span>"
+        "</div>"
+        "</div>"
+        "<div class='pajakai-formula-box'>"
+        "<div class='pajakai-formula-lbl'>"
+        "Rumus Deterministik (PMK 168/2023 Pasal 12 &amp; 16)</div>"
+        f"DPP = 50% × {format_idr(bruto_dasar)} = <strong>{format_idr(dpp)}</strong><br/>"
+        f"PPh 21 = Tarif Pasal 17 × {format_idr(dpp)} = <strong>{format_idr(pph)}</strong>"
+        "</div>"
+        "<table class='pajakai-kv-table'>"
+        f"<tr><td>Imbalan Jasa Bruto</td><td>{format_idr(bruto)}</td></tr>"
+        f"{deduction_row}"
+        f"<tr><td>Penghasilan Bruto Dasar</td><td>{format_idr(bruto_dasar)}</td></tr>"
+        f"<tr><td>DPP (50% × Bruto Dasar)</td><td>{format_idr(dpp)}</td></tr>"
+        "</table>"
+        f"{tier_block}"
+        f"<div class='pajakai-slip-note'><strong>Catatan Kepatuhan:</strong> {catatan}</div>"
         f"<div class='pajakai-slip-foot'>Dasar Hukum: {dasar}</div>"
         "</div>"
     )

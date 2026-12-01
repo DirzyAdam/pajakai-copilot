@@ -7,7 +7,9 @@ from typing import Any
 from src.rag.vector_store import retrieve_legal_docs
 from src.tools.calculators import (
     TaxValidationError,
+    calculate_pph21_bukan_pegawai,
     calculate_pph21_december_reconciliation,
+    calculate_pph21_pegawai_tidak_tetap_harian,
     calculate_pph21_ter_monthly,
     evaluate_dtp_2026_eligibility,
 )
@@ -96,30 +98,124 @@ def cek_kelayakan_dtp_2026(
     status_ptkp: str,
     kode_klu: str,
     penghasilan_tidak_teratur: float = 0.0,
+    subjek_pajak: str = "pegawai_tetap",
+    skema_pembayaran: str = "bulanan",
+    jumlah_hari_kerja: int = 1,
 ) -> dict[str, Any]:
     """Verifikasi kelayakan insentif PPh 21 Ditanggung Pemerintah (DTP) Tahun 2026 (PMK 105/2025).
 
     Mencocokkan kode KLU 5 digit pemberi kerja terhadap 133 kode KLU resmi pada 5 sektor industri
     padat karya/pariwisata di Lampiran huruf A PMK Nomor 105 Tahun 2025 serta batas penghasilan
-    bruto tetap dan teratur <= Rp 10.000.000/bulan.
+    Pegawai Tetap (<= Rp 10.000.000/bulan) atau Pegawai Tidak Tetap (rata-rata harian
+    <= Rp 500.000/hari atau bulanan <= Rp 10.000.000/bulan). Bukan Pegawai tidak berhak DTP 2026.
 
     Args:
-        penghasilan_bruto_tetap: Gaji dan tunjangan tetap teratur bulanan dalam Rupiah (IDR >= 0).
-        status_ptkp: Kode status PTKP resmi (TK/0, TK/1, TK/2, TK/3, K/0, K/1, K/2, atau K/3).
+        penghasilan_bruto_tetap: Gaji tetap bulanan, upah harian/borongan, atau imbalan jasa (IDR).
+        status_ptkp: Kode PTKP resmi (TK/0 s.d. K/3; boleh '' untuk harian/freelancer).
         kode_klu: Kode Klasifikasi Lapangan Usaha (KLU) 5 digit pemberi kerja (mis. '13111').
         penghasilan_tidak_teratur: Tambahan THR atau bonus bulan berjalan dalam Rupiah (default 0).
+        subjek_pajak: Jenis subjek ('pegawai_tetap', 'pegawai_tidak_tetap', atau 'bukan_pegawai').
+        skema_pembayaran: Skema pembayaran ('bulanan', 'harian', 'mingguan_satuan_borongan',
+            atau 'per_proyek_jasa').
+        jumlah_hari_kerja: Jumlah hari kerja untuk Pegawai Tidak Tetap harian/borongan (default 1).
 
     Returns:
         Dictionary berisi status, is_eligible_dtp, alasan, nama_sektor, deskripsi_klu,
         pph21_ditanggung_pemerintah, pph21_dipotong_pegawai, take_home_pay_bersih,
         dasar_hukum, dan disclaimer.
     """
+    valid_subjek = ("pegawai_tetap", "pegawai_tidak_tetap", "bukan_pegawai")
+    valid_skema = ("bulanan", "harian", "mingguan_satuan_borongan", "per_proyek_jasa")
+    norm_subjek = (subjek_pajak or "pegawai_tetap").strip().lower()
+    norm_skema = (skema_pembayaran or "bulanan").strip().lower()
+    if norm_subjek not in valid_subjek:
+        return {
+            "status": "validation_error",
+            "message": f"subjek_pajak harus salah satu dari {', '.join(valid_subjek)}.",
+        }
+    if norm_skema not in valid_skema:
+        return {
+            "status": "validation_error",
+            "message": f"skema_pembayaran harus salah satu dari {', '.join(valid_skema)}.",
+        }
     try:
         res = evaluate_dtp_2026_eligibility(
             penghasilan_bruto_tetap,
-            status_ptkp,
+            (status_ptkp or "").strip() or None,
             kode_klu,
             penghasilan_tidak_teratur=penghasilan_tidak_teratur,
+            subjek_pajak=norm_subjek,  # type: ignore[arg-type]
+            skema_pembayaran=norm_skema,  # type: ignore[arg-type]
+            jumlah_hari_kerja=int(jumlah_hari_kerja or 1),
+            is_upah_per_hari=(norm_skema == "harian"),
+        )
+        return {**res.model_dump(), "status": "ok", "disclaimer": _EDU_DISCLAIMER}
+    except (TaxValidationError, ValueError) as exc:
+        return {"status": "validation_error", "message": str(exc)}
+
+
+def hitung_pph21_pegawai_tidak_tetap(
+    penghasilan_bruto: float,
+    jumlah_hari_kerja: int = 1,
+    is_upah_per_hari: bool = True,
+) -> dict[str, Any]:
+    """Hitung PPh 21 Pegawai Tidak Tetap / Tenaga Kerja Lepas (harian, mingguan, satuan, borongan).
+
+    Menggunakan Tarif Efektif Harian (TER Harian) resmi pada PP Nomor 58 Tahun 2023 Lampiran
+    huruf D (0% s.d. Rp 450.000/hari; 0,5% di atas Rp 450.000 s.d. Rp 2.500.000/hari) serta
+    Tarif Progresif Pasal 17 x 50% penghasilan bruto sehari untuk di atas Rp 2.500.000/hari
+    sesuai PMK Nomor 168 Tahun 2023 Pasal 12 ayat (2) & Pasal 16 ayat (2), tanpa perlu PTKP.
+
+    Args:
+        penghasilan_bruto: Upah harian (jika is_upah_per_hari=True) atau total upah mingguan/
+            satuan/borongan selama periode kerja (jika is_upah_per_hari=False) dalam Rupiah.
+        jumlah_hari_kerja: Jumlah hari kerja penyelesaian pekerjaan (>= 1, default 1).
+        is_upah_per_hari: True jika penghasilan_bruto adalah nominal per hari; False jika
+            total upah borongan/mingguan/satuan yang akan dibagi jumlah_hari_kerja.
+
+    Returns:
+        Dictionary berisi status, rata_rata_bruto_harian, skema_tarif, tarif_ter_harian_persen,
+        dpp_harian, pph21_per_hari, pph21_total, take_home_pay_per_hari, take_home_pay_total,
+        catatan_kepatuhan, dasar_hukum, dan disclaimer.
+    """
+    try:
+        res = calculate_pph21_pegawai_tidak_tetap_harian(
+            penghasilan_bruto,
+            jumlah_hari_kerja=int(jumlah_hari_kerja),
+            is_upah_per_hari=bool(is_upah_per_hari),
+        )
+        return {**res.model_dump(), "status": "ok", "disclaimer": _EDU_DISCLAIMER}
+    except (TaxValidationError, ValueError) as exc:
+        return {"status": "validation_error", "message": str(exc)}
+
+
+def hitung_pph21_bukan_pegawai(
+    penghasilan_bruto: float,
+    biaya_pengurang_jasa: float = 0.0,
+    is_jasa_katering: bool = False,
+) -> dict[str, Any]:
+    """Hitung PPh 21 Bukan Pegawai / Freelancer / Tenaga Ahli / Pekerja Bebas (PMK 168/2023).
+
+    Menghitung Dasar Pengenaan Pajak (DPP) sebesar 50% dari penghasilan bruto dasar dikalikan
+    Tarif Progresif Pasal 17 ayat (1) huruf a UU HPP per masa pajak/penerimaan tanpa PTKP
+    sesuai PMK Nomor 168 Tahun 2023 Pasal 12 ayat (3)-(4) dan Pasal 16 ayat (3).
+
+    Args:
+        penghasilan_bruto: Total imbalan jasa bruto yang diterima dari pemotong pajak (IDR >= 0).
+        biaya_pengurang_jasa: Biaya upah tenaga kerja yang dipekerjakan, material/barang, atau
+            jasa pihak ketiga yang dipisahkan kontrak & didukung faktur (khusus non-katering).
+        is_jasa_katering: True jika jasa katering (seluruh bruto dikenakan tanpa pengurang biaya).
+
+    Returns:
+        Dictionary berisi status, bruto_dasar, dpp_50_persen, breakdown_lapisan,
+        pph21_terutang, tarif_efektif_persen, take_home_pay_estimasi, catatan_kepatuhan,
+        dasar_hukum, dan disclaimer.
+    """
+    try:
+        res = calculate_pph21_bukan_pegawai(
+            penghasilan_bruto,
+            biaya_pengurang_jasa=biaya_pengurang_jasa,
+            is_jasa_katering=bool(is_jasa_katering),
         )
         return {**res.model_dump(), "status": "ok", "disclaimer": _EDU_DISCLAIMER}
     except (TaxValidationError, ValueError) as exc:

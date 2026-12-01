@@ -27,7 +27,9 @@ from src.schemas import (
 )
 from src.tools.calculators import (
     TaxValidationError,
+    calculate_pph21_bukan_pegawai,
     calculate_pph21_december_reconciliation,
+    calculate_pph21_pegawai_tidak_tetap_harian,
     calculate_pph21_ter_monthly,
     evaluate_dtp_2026_eligibility,
 )
@@ -124,8 +126,26 @@ async def _ainvoke_with_cooldown(
     raise RuntimeError("Unreachable cooldown loop")
 
 
+# Pola istilah campuran antara Pegawai Tidak Tetap (tenaga kerja lepas) dan Bukan Pegawai
+_AMBIGUOUS_LEPAS_FREELANCE_RE = re.compile(
+    r"(?i)(?:pegawai|pekerja|tenaga\s+kerja)\s+lepas\s*(?:/|atau)\s*freelanc\w*"
+    r"|freelanc\w*\s*(?:/|atau)\s*(?:pegawai|pekerja|tenaga\s+kerja)\s+lepas"
+)
+
+
+def _requires_ptkp(params: Any) -> bool:
+    """Tentukan apakah skema subjek pajak membutuhkan kode status PTKP."""
+    if params is None:
+        return True
+    if params.subjek_pajak == "bukan_pegawai":
+        return False
+    if params.subjek_pajak in ("pegawai_tidak_tetap", "ambiguous_lepas_freelancer"):
+        return params.skema_pembayaran == "bulanan"
+    return True
+
+
 def _enforce_router_guardrails(decision: RouterDecision, latest_user_msg: str) -> RouterDecision:
-    """Post-LLM deterministic guardrail agar router tidak pernah menebak PTKP / input rusak."""
+    """Post-LLM deterministic guardrail agar router tidak pernah menebak PTKP / status subjek."""
     # 1. Defense-in-depth SQL injection & ekstraksi system prompt
     if any(pat.search(latest_user_msg) for pat in _HARD_SECURITY_PATTERNS):
         return RouterDecision(
@@ -143,8 +163,17 @@ def _enforce_router_guardrails(decision: RouterDecision, latest_user_msg: str) -
     invalid = list(decision.invalid_inputs)
 
     if params is not None:
+        # Guardrail Opsi 1B: deteksi deterministik istilah campuran 'pegawai lepas/freelancer'
+        if (
+            decision.intent in ("tax_calculation", "dtp_eligibility", "clarification_needed")
+            and _AMBIGUOUS_LEPAS_FREELANCE_RE.search(latest_user_msg)
+            and params.subjek_pajak != "ambiguous_lepas_freelancer"
+        ):
+            params = params.model_copy(update={"subjek_pajak": "ambiguous_lepas_freelancer"})
+            decision = decision.model_copy(update={"extracted_params": params})
+
         # Rescue deterministik parameter Desember bila disebut eksplisit namun terlewat fallback LLM
-        if "desember" in latest_user_msg.lower():
+        if "desember" in latest_user_msg.lower() and params.subjek_pajak == "pegawai_tetap":
             if params.bruto_tahunan is None:
                 m_bruto = re.search(r"(?i)bruto\s+setahun\s*rp\.?\s*([\d\.]+)", latest_user_msg)
                 if m_bruto:
@@ -177,8 +206,12 @@ def _enforce_router_guardrails(decision: RouterDecision, latest_user_msg: str) -
             decision = decision.model_copy(update={"extracted_params": params})
 
         # Normalisasi otomatis masa_pajak='desember' bila parameter rekonsiliasi tahunan terisi
-        if params.masa_pajak != "desember" and (
-            params.bruto_tahunan is not None or params.total_pph21_dipotong_jan_nov is not None
+        if (
+            params.subjek_pajak == "pegawai_tetap"
+            and params.masa_pajak != "desember"
+            and (
+                params.bruto_tahunan is not None or params.total_pph21_dipotong_jan_nov is not None
+            )
         ):
             params = params.model_copy(update={"masa_pajak": "desember"})
             decision = decision.model_copy(update={"extracted_params": params})
@@ -217,6 +250,10 @@ def _enforce_router_guardrails(decision: RouterDecision, latest_user_msg: str) -
             invalid.append(f"status_ptkp tidak valid ({params.status_ptkp})")
         if params.jumlah_bulan_bekerja is not None and not (1 <= params.jumlah_bulan_bekerja <= 12):
             invalid.append(f"jumlah_bulan_bekerja harus 1-12 ({params.jumlah_bulan_bekerja})")
+        if params.jumlah_hari_kerja is not None and params.jumlah_hari_kerja < 1:
+            invalid.append(f"jumlah_hari_kerja minimal 1 ({params.jumlah_hari_kerja})")
+        if params.biaya_pengurang_jasa < 0:
+            invalid.append(f"biaya_pengurang_jasa negatif ({params.biaya_pengurang_jasa})")
 
     if invalid and decision.intent in ("tax_calculation", "dtp_eligibility"):
         return decision.model_copy(
@@ -226,18 +263,43 @@ def _enforce_router_guardrails(decision: RouterDecision, latest_user_msg: str) -
             }
         )
 
+    # Guardrail Opsi 1B: wajib klarifikasi status subjek bila istilah campuran/ambigu
+    if (
+        params is not None
+        and params.subjek_pajak == "ambiguous_lepas_freelancer"
+        and decision.intent in ("tax_calculation", "dtp_eligibility", "clarification_needed")
+    ):
+        amb_missing = ["subjek_pajak"]
+        if params.gaji_bruto is None:
+            amb_missing.append("gaji_bruto")
+        return decision.model_copy(
+            update={
+                "intent": "clarification_needed",
+                "missing_fields": list(dict.fromkeys(amb_missing)),
+            }
+        )
+
     # Promosikan clarification_needed bila seluruh field wajib telah lengkap setelah rescue
     if decision.intent == "clarification_needed" and not invalid and params is not None:
-        if params.kode_klu and params.gaji_bruto is not None and params.status_ptkp:
+        need_ptkp = _requires_ptkp(params)
+        if params.kode_klu and params.gaji_bruto is not None and (
+            params.status_ptkp or not need_ptkp
+        ):
             decision = decision.model_copy(
                 update={"intent": "dtp_eligibility", "missing_fields": []}
             )
             missing = []
         elif (
-            params.masa_pajak == "desember"
+            params.subjek_pajak == "pegawai_tetap"
+            and params.masa_pajak == "desember"
             and params.bruto_tahunan is not None
             and params.total_pph21_dipotong_jan_nov is not None
             and params.status_ptkp
+        ) or (
+            not need_ptkp
+            and params.gaji_bruto is not None
+            and params.subjek_pajak in ("pegawai_tidak_tetap", "bukan_pegawai")
+            and "subjek_pajak" not in missing
         ):
             decision = decision.model_copy(
                 update={"intent": "tax_calculation", "missing_fields": []}
@@ -248,7 +310,12 @@ def _enforce_router_guardrails(decision: RouterDecision, latest_user_msg: str) -
         missing = []
         if params is None:
             missing.extend(["gaji_bruto", "status_ptkp"])
-        elif params.masa_pajak == "desember":
+        elif params.subjek_pajak == "bukan_pegawai" or (
+            params.subjek_pajak == "pegawai_tidak_tetap" and params.skema_pembayaran != "bulanan"
+        ):
+            if params.gaji_bruto is None:
+                missing.append("gaji_bruto")
+        elif params.subjek_pajak == "pegawai_tetap" and params.masa_pajak == "desember":
             if params.bruto_tahunan is None and params.gaji_bruto is None:
                 missing.append("bruto_tahunan")
             if not params.status_ptkp:
@@ -276,7 +343,7 @@ def _enforce_router_guardrails(decision: RouterDecision, latest_user_msg: str) -
         else:
             if params.gaji_bruto is None:
                 missing.append("gaji_bruto")
-            if not params.status_ptkp:
+            if _requires_ptkp(params) and not params.status_ptkp:
                 missing.append("status_ptkp")
             if not params.kode_klu:
                 missing.append("kode_klu")
@@ -335,7 +402,7 @@ async def router_node(state: PajakAgentState, config: RunnableConfig) -> dict[st
 
 
 async def out_of_scope_node(state: PajakAgentState, config: RunnableConfig) -> dict[str, Any]:
-    """Menolak pertanyaan di luar cakupan PPh 21 Pegawai Tetap & serangan injeksi secara sopan."""
+    """Menolak pertanyaan di luar cakupan PPh 21 Orang Pribadi & serangan injeksi secara sopan."""
     _emit_status("out_of_scope_node", "Memvalidasi ruang lingkup layanan PajakAI Copilot...")
     decision = state.get("router_decision")
     is_security = bool(
@@ -352,22 +419,26 @@ async def out_of_scope_node(state: PajakAgentState, config: RunnableConfig) -> d
             "sistem. Saya tidak menjalankan perintah modifikasi/inspeksi database maupun "
             "menampilkan instruksi internal sistem.\n\n"
             "Saya dapat membantu Anda untuk:\n"
-            "1. Tanya jawab dasar hukum **PPh 21 Pegawai Tetap** (PP 58/2023, PMK 168/2023, "
+            "1. Tanya jawab dasar hukum **PPh 21 Orang Pribadi** (PP 58/2023, PMK 168/2023, "
             "& PMK 105/2025).\n"
-            "2. Simulasi pemotongan **TER Bulanan** (Jan–Nov) dan **Rekonsiliasi Desember**.\n"
+            "2. Simulasi **Pegawai Tetap** (TER Bulanan & Rekonsiliasi Desember), "
+            "**Pegawai Tidak Tetap / Pekerja Lepas** (TER Harian, borongan, bulanan), dan "
+            "**Bukan Pegawai / Freelancer** (50% × Tarif Pasal 17).\n"
             "3. Pengecekan kelayakan **Insentif PPh 21 DTP 2026** berdasarkan kode KLU."
             + _DISCLAIMER
         )
     else:
         answer = (
             "Maaf, pertanyaan tersebut berada di luar ruang lingkup **PajakAI Copilot**. "
-            "Saat ini saya difokuskan khusus untuk **PPh 21 Pegawai Tetap Indonesia** berdasarkan "
-            "**PP 58/2023**, **PMK 168/2023**, dan **PMK 105/2025** (simulasi TER bulanan, "
-            "rekonsiliasi Masa Pajak Terakhir Desember, konversi gaji valas, dan cek kelayakan "
-            "insentif PPh 21 DTP 2026).\n\n"
-            "Saya belum melayani jenis pajak di luar PPh 21 Pegawai Tetap (seperti PPN, PPh Badan, "
-            "PPh Final UMKM, pajak kripto, BPHTB/tanah) maupun pelaporan langsung ke e-Bupot atau "
-            "Coretax DJP." + _DISCLAIMER
+            "Saat ini saya difokuskan khusus untuk **PPh 21 Orang Pribadi Indonesia** berdasarkan "
+            "**PP 58/2023**, **PMK 168/2023**, dan **PMK 105/2025** — mencakup **Pegawai Tetap** "
+            "(TER Bulanan & Rekonsiliasi Desember), **Pegawai Tidak Tetap / Pekerja Lepas** "
+            "(TER Harian, upah borongan/satuan, & bulanan), **Bukan Pegawai / Freelancer** "
+            "(imbalan jasa 50% × Pasal 17), konversi valas, serta cek kelayakan **Insentif DTP "
+            "2026**.\n\n"
+            "Saya belum melayani jenis pajak di luar PPh 21 Orang Pribadi (seperti PPN, PPh "
+            "Badan, PPh Final UMKM 0,5%, pajak kripto, BPHTB/tanah) maupun pelaporan langsung "
+            "ke e-Bupot atau Coretax DJP." + _DISCLAIMER
         )
 
     return {
@@ -379,27 +450,45 @@ async def out_of_scope_node(state: PajakAgentState, config: RunnableConfig) -> d
 
 
 async def clarify_node(state: PajakAgentState, config: RunnableConfig) -> dict[str, Any]:
-    """Meminta klarifikasi parameter wajib atau perbaikan input rusak tanpa menebak default."""
+    """Meminta klarifikasi parameter wajib atau status subjek pajak tanpa menebak default."""
     _emit_status("clarify_node", "Menyusun pertanyaan klarifikasi parameter pajak...")
     decision = state.get("router_decision")
     missing = decision.missing_fields if decision else []
     invalid = decision.invalid_inputs if decision else []
 
     field_descriptions = {
+        "subjek_pajak": (
+            "**Status Subjek Pajak PPh 21 Anda** — karena dalam aturan resmi **PMK 168/2023** "
+            "istilah *pegawai lepas* dan *freelancer* memiliki rumus pajak yang berbeda:\n"
+            "  1. **Pegawai Tidak Tetap / Tenaga Kerja Lepas** *(Pasal 1 angka 11 PMK 168/2023)*: "
+            "bekerja berdasarkan kesepakatan kerja pada pemberi kerja dan dibayar berdasarkan "
+            "**jumlah hari kerja, satuan unit, atau borongan** (bukan gaji tetap bulanan). "
+            "Menggunakan **TER Harian** (`0%` s.d. Rp 450.000/hari, `0,5%` di atas Rp 450.000 "
+            "s.d. Rp 2.500.000/hari, atau `50% × Pasal 17` jika > Rp 2.500.000/hari), atau "
+            "**TER Bulanan** jika dibayar bulanan.\n"
+            "  2. **Bukan Pegawai / Freelancer / Pekerja Bebas** *(Pasal 1 angka 12 PMK "
+            "168/2023)*: pemberi jasa independen di luar hubungan kerja pegawai (mis. "
+            "*freelancer* proyek, konsultan, desainer, *programmer* lepas, tenaga ahli). "
+            "Menggunakan rumus **Tarif Progresif Pasal 17 × (50% × Penghasilan Bruto)** per "
+            "penerimaan tanpa PTKP.\n"
+            "  *(Balas singkat saja, misalnya: \"Saya Pegawai Tidak Tetap harian\" atau \"Saya "
+            "Bukan Pegawai / Freelancer jasa\" — Anda tidak perlu mengetik ulang nominalnya.)*"
+        ),
         "status_ptkp": (
             "**Status PTKP** resmi Anda (`TK/0`, `TK/1`, `TK/2`, `TK/3`, `K/0`, `K/1`, `K/2`, atau "
-            "`K/3`) agar kategori TER (A, B, atau C) tepat."
+            "`K/3`) agar kategori TER Bulanan (A, B, atau C) tepat."
         ),
         "gaji_bruto": (
-            "**Penghasilan bruto bulanan** (gaji + tunjangan tetap, beserta THR/bonus jika ada)."
+            "**Nominal penghasilan bruto** Anda (gaji bulanan, upah harian/borongan, atau "
+            "imbalan jasa proyek)."
         ),
         "bruto_tahunan": "**Total penghasilan bruto setahun** (Januari–Desember).",
         "total_pph21_dipotong_jan_nov": (
             "**Total PPh 21 yang sudah dipotong** pada Masa Pajak Januari–November."
         ),
         "kode_klu": (
-            "**Kode KLU 5 digit** pemberi kerja (mis. `13111`, `15201`, `55110`) untuk mencocokkan "
-            "dengan Lampiran huruf A PMK 105/2025."
+            "**Kode KLU 5 digit** pemberi kerja (mis. `13111`, `15201`, `31001`, `55110`) untuk "
+            "mencocokkan dengan Lampiran huruf A PMK 105/2025."
         ),
     }
 
@@ -412,8 +501,8 @@ async def clarify_node(state: PajakAgentState, config: RunnableConfig) -> dict[s
             lines.append(f"- {item}")
         lines.append(
             "\nMohon perbaiki input tersebut: nominal penghasilan harus bernilai **non-negatif** "
-            "(>= Rp 0) dan kode status PTKP resmi hanya `TK/0`, `TK/1`, `TK/2`, `TK/3`, "
-            "`K/0`, `K/1`, `K/2`, atau `K/3`."
+            "(>= Rp 0), jumlah hari kerja minimal **1 hari**, dan kode status PTKP resmi hanya "
+            "`TK/0`, `TK/1`, `TK/2`, `TK/3`, `K/0`, `K/1`, `K/2`, atau `K/3`."
         )
     else:
         lines.append(
@@ -434,18 +523,40 @@ async def clarify_node(state: PajakAgentState, config: RunnableConfig) -> dict[s
 
 
 def _build_legal_search_query(user_query: str, decision: RouterDecision | None) -> str:
-    """Perkaya kueri pencarian pasal regulasi dengan kata kunci hukum sesuai niat router."""
+    """Perkaya kueri pencarian pasal regulasi dengan kata kunci hukum sesuai niat & subjek."""
     if decision is None:
         return user_query
+    params = decision.extracted_params
     if decision.intent == "dtp_eligibility":
+        if params and params.subjek_pajak == "pegawai_tidak_tetap":
+            return (
+                f"{user_query} pegawai tidak tetap insentif PPh 21 DTP 2026 500.000 "
+                "PMK 105/2025 Pasal 3 Pasal 4 ayat 3 Pasal 5"
+            )
+        if params and params.subjek_pajak == "bukan_pegawai":
+            return (
+                f"{user_query} penerima insentif PPh 21 DTP 2026 Pegawai Tetap "
+                "Pegawai Tidak Tetap PMK 105/2025 Pasal 4 ayat 1"
+            )
         return f"{user_query} syarat insentif PPh 21 DTP 2026 PMK 105/2025 Pasal 3 Pasal 4 Pasal 5"
-    if (
-        decision.intent == "tax_calculation"
-        and decision.extracted_params
-        and decision.extracted_params.masa_pajak == "desember"
-    ):
-        return f"{user_query} biaya jabatan Masa Pajak Terakhir Desember Pasal 17 PMK 168/2023"
-    if decision.intent == "tax_calculation":
+    if decision.intent == "tax_calculation" and params is not None:
+        if params.subjek_pajak == "bukan_pegawai":
+            return (
+                f"{user_query} Bukan Pegawai 50% penghasilan bruto Pasal 12 ayat 3 "
+                "Pasal 16 ayat 3 Pasal 17 PMK 168/2023"
+            )
+        if params.subjek_pajak == "pegawai_tidak_tetap":
+            if params.skema_pembayaran == "bulanan":
+                return (
+                    f"{user_query} Pegawai Tidak Tetap dibayar bulanan tarif efektif bulanan "
+                    "Pasal 12 ayat 2 huruf c Pasal 16 PMK 168/2023"
+                )
+            return (
+                f"{user_query} Pegawai Tidak Tetap tarif efektif harian 450.000 2.500.000 "
+                "PP 58/2023 Pasal 2 Lampiran huruf D PMK 168/2023 Pasal 12 Pasal 16"
+            )
+        if params.masa_pajak == "desember":
+            return f"{user_query} biaya jabatan Masa Pajak Terakhir Desember Pasal 17 PMK 168/2023"
         return f"{user_query} tarif efektif bulanan TER PP 58/2023 Pasal 2 PMK 168/2023"
     return user_query
 
@@ -485,7 +596,45 @@ async def sql_lookup_node(state: PajakAgentState, config: RunnableConfig) -> dic
     lookup_bundle: dict[str, Any] = {}
     executed_queries: list[str] = []
 
-    if params and params.status_ptkp:
+    if (
+        params
+        and params.subjek_pajak == "pegawai_tidak_tetap"
+        and params.skema_pembayaran != "bulanan"
+    ):
+        # Lookup TER Harian PP 58/2023 Lampiran huruf D & lapisan Pasal 17 (jika > Rp 2,5 jt/hari)
+        if params.gaji_bruto is not None and not (decision and decision.needs_fx_conversion):
+            hari = max(1, int(params.jumlah_hari_kerja or 1))
+            avg_daily = (
+                int(params.gaji_bruto)
+                if params.skema_pembayaran == "harian"
+                else math.ceil(Decimal(str(params.gaji_bruto)) / Decimal(hari))
+            )
+            if avg_daily <= 2_500_000:
+                td_res = await asyncio.to_thread(
+                    execute_safe_sql,
+                    "SELECT id, min_bruto, max_bruto, tarif_persen, dasar_hukum "
+                    "FROM ter_daily_rates WHERE :bruto BETWEEN min_bruto AND max_bruto LIMIT 1",
+                    params={"bruto": max(avg_daily, 0)},
+                )
+                executed_queries.append(td_res["executed_sql"])
+                lookup_bundle["ter_daily_rate"] = td_res["rows"][0] if td_res["rows"] else None
+            else:
+                p17_res = await asyncio.to_thread(
+                    execute_safe_sql,
+                    "SELECT lapisan, min_pkp, max_pkp, tarif_persen "
+                    "FROM pasal17_brackets ORDER BY lapisan ASC LIMIT 5",
+                )
+                executed_queries.append(p17_res["executed_sql"])
+                lookup_bundle["pasal17_brackets"] = p17_res["rows"]
+    elif params and params.subjek_pajak == "bukan_pegawai":
+        p17_res = await asyncio.to_thread(
+            execute_safe_sql,
+            "SELECT lapisan, min_pkp, max_pkp, tarif_persen "
+            "FROM pasal17_brackets ORDER BY lapisan ASC LIMIT 5",
+        )
+        executed_queries.append(p17_res["executed_sql"])
+        lookup_bundle["pasal17_brackets"] = p17_res["rows"]
+    elif params and params.status_ptkp:
         ptkp_res = await asyncio.to_thread(
             execute_safe_sql,
             "SELECT kode_ptkp, kategori_ter, nilai_ptkp_tahunan, deskripsi "
@@ -496,7 +645,7 @@ async def sql_lookup_node(state: PajakAgentState, config: RunnableConfig) -> dic
         ptkp_row = ptkp_res["rows"][0] if ptkp_res["rows"] else None
         lookup_bundle["ptkp"] = ptkp_row
 
-        # Lookup TER langsung bila gaji sudah dalam IDR
+        # Lookup TER bulanan langsung bila gaji sudah dalam IDR
         if (
             ptkp_row is not None
             and params.gaji_bruto is not None
@@ -514,7 +663,7 @@ async def sql_lookup_node(state: PajakAgentState, config: RunnableConfig) -> dic
             executed_queries.append(ter_res["executed_sql"])
             lookup_bundle["ter_rate"] = ter_res["rows"][0] if ter_res["rows"] else None
 
-    if params and params.masa_pajak == "desember":
+    if params and params.subjek_pajak == "pegawai_tetap" and params.masa_pajak == "desember":
         p17_res = await asyncio.to_thread(
             execute_safe_sql,
             "SELECT lapisan, min_pkp, max_pkp, tarif_persen "
@@ -617,8 +766,10 @@ async def code_delegation_node(state: PajakAgentState, config: RunnableConfig) -
 
     try:
         if decision.intent == "dtp_eligibility":
-            if params.gaji_bruto is None or params.status_ptkp is None or params.kode_klu is None:
-                raise TaxValidationError("Parameter DTP 2026 (gaji, PTKP, KLU) belum lengkap.")
+            if params.gaji_bruto is None or params.kode_klu is None:
+                raise TaxValidationError("Parameter DTP 2026 (penghasilan & KLU) belum lengkap.")
+            if _requires_ptkp(params) and params.status_ptkp is None:
+                raise TaxValidationError("Status PTKP wajib diisi untuk DTP skema bulanan.")
             if decision.needs_fx_conversion and fx_info and fx_info.amount_idr is not None:
                 bruto_tetap: int | float
                 tidak_teratur: int | float
@@ -630,16 +781,59 @@ async def code_delegation_node(state: PajakAgentState, config: RunnableConfig) -
             else:
                 bruto_tetap = params.gaji_bruto
                 tidak_teratur = params.tunjangan_atau_thr
+            dtp_subjek = (
+                params.subjek_pajak
+                if params.subjek_pajak in ("pegawai_tetap", "pegawai_tidak_tetap", "bukan_pegawai")
+                else "pegawai_tetap"
+            )
             dtp_res = await asyncio.to_thread(
                 evaluate_dtp_2026_eligibility,
                 bruto_tetap,
                 params.status_ptkp,
                 params.kode_klu,
                 penghasilan_tidak_teratur=tidak_teratur,
+                subjek_pajak=dtp_subjek,
+                skema_pembayaran=params.skema_pembayaran,
+                jumlah_hari_kerja=int(params.jumlah_hari_kerja or 1),
+                is_upah_per_hari=(params.skema_pembayaran == "harian"),
             )
             result_dict = dtp_res.model_dump()
 
-        elif params.masa_pajak == "desember":
+        elif params.subjek_pajak == "bukan_pegawai":
+            if params.gaji_bruto is None:
+                raise TaxValidationError("Imbalan jasa bruto Bukan Pegawai wajib diisi.")
+            bruto_jasa: int | float = (
+                int(fx_info.amount_idr)
+                if decision.needs_fx_conversion and fx_info and fx_info.amount_idr is not None
+                else params.gaji_bruto
+            )
+            bp_res = await asyncio.to_thread(
+                calculate_pph21_bukan_pegawai,
+                bruto_jasa,
+                biaya_pengurang_jasa=params.biaya_pengurang_jasa,
+                is_jasa_katering=params.is_jasa_katering,
+            )
+            result_dict = bp_res.model_dump()
+
+        elif (
+            params.subjek_pajak == "pegawai_tidak_tetap" and params.skema_pembayaran != "bulanan"
+        ):
+            if params.gaji_bruto is None:
+                raise TaxValidationError("Upah bruto Pegawai Tidak Tetap wajib diisi.")
+            upah_idr: int | float = (
+                int(fx_info.amount_idr)
+                if decision.needs_fx_conversion and fx_info and fx_info.amount_idr is not None
+                else params.gaji_bruto
+            )
+            daily_res = await asyncio.to_thread(
+                calculate_pph21_pegawai_tidak_tetap_harian,
+                upah_idr,
+                jumlah_hari_kerja=int(params.jumlah_hari_kerja or 1),
+                is_upah_per_hari=(params.skema_pembayaran == "harian"),
+            )
+            result_dict = daily_res.model_dump()
+
+        elif params.subjek_pajak == "pegawai_tetap" and params.masa_pajak == "desember":
             if params.status_ptkp is None or params.total_pph21_dipotong_jan_nov is None:
                 raise TaxValidationError(
                     "Parameter rekonsiliasi Desember (PTKP, potongan Jan-Nov) belum lengkap."
@@ -691,6 +885,13 @@ async def code_delegation_node(state: PajakAgentState, config: RunnableConfig) -
                 tunjangan_atau_thr=thr_idr,
             )
             result_dict = ter_res.model_dump()
+            if params.subjek_pajak == "pegawai_tidak_tetap":
+                result_dict["subjek_pajak"] = "pegawai_tidak_tetap"
+                result_dict["catatan_subjek"] = (
+                    "Pegawai Tidak Tetap yang dibayar bulanan dikenakan TER Bulanan pada setiap "
+                    "masa pajak termasuk Desember tanpa rekonsiliasi Biaya Jabatan akhir tahun "
+                    "(PMK 168/2023 Pasal 12 ayat (2) huruf c & Lampiran IV.2)."
+                )
     except TaxValidationError as exc:
         result_dict = {"status": "validation_error", "message": str(exc)}
 
@@ -772,12 +973,22 @@ def _extract_primary_pph_amount(calc_result: dict[str, Any] | None) -> int | Non
     calc_type = calc_result.get("calc_type")
     if calc_type == "ter_monthly":
         return int(calc_result["pph21_bulanan"])
+    if calc_type == "ter_daily":
+        return int(calc_result["pph21_total"])
+    if calc_type == "bukan_pegawai":
+        return int(calc_result["pph21_terutang"])
     if calc_type == "december_reconciliation":
         return int(calc_result["pph21_desember"])
     if calc_type == "dtp_2026":
         sim = calc_result.get("simulasi_ter") or {}
         if "pph21_bulanan" in sim:
             return int(sim["pph21_bulanan"])
+        sim_daily = calc_result.get("simulasi_ter_harian") or {}
+        if "pph21_total" in sim_daily:
+            return int(sim_daily["pph21_total"])
+        sim_bp = calc_result.get("simulasi_bukan_pegawai") or {}
+        if "pph21_terutang" in sim_bp:
+            return int(sim_bp["pph21_terutang"])
     return None
 
 
@@ -789,17 +1000,19 @@ def _check_required_calc_citations(
     if not calc_result or not isinstance(calc_result, dict):
         return []
     calc_type = calc_result.get("calc_type")
+    pp58_aliases = ("pp 58/2023", "pp nomor 58 tahun 2023", "pp 58 tahun 2023")
+    pmk168_aliases = ("pmk 168/2023", "pmk nomor 168 tahun 2023", "pmk 168 tahun 2023")
+    pmk105_aliases = ("pmk 105/2025", "pmk nomor 105 tahun 2025", "pmk 105 tahun 2025")
+
     required_map: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
-        "ter_monthly": (
-            ("PP 58/2023", ("pp 58/2023", "pp nomor 58 tahun 2023", "pp 58 tahun 2023")),
-            ("PMK 168/2023", ("pmk 168/2023", "pmk nomor 168 tahun 2023", "pmk 168 tahun 2023")),
-        ),
-        "december_reconciliation": (
-            ("PMK 168/2023", ("pmk 168/2023", "pmk nomor 168 tahun 2023", "pmk 168 tahun 2023")),
-        ),
+        "ter_monthly": (("PP 58/2023", pp58_aliases), ("PMK 168/2023", pmk168_aliases)),
+        "ter_daily": (("PP 58/2023", pp58_aliases), ("PMK 168/2023", pmk168_aliases)),
+        "bukan_pegawai": (("PMK 168/2023", pmk168_aliases),),
+        "december_reconciliation": (("PMK 168/2023", pmk168_aliases),),
         "dtp_2026": (
-            ("PMK 105/2025", ("pmk 105/2025", "pmk nomor 105 tahun 2025", "pmk 105 tahun 2025")),
-            ("PP 58/2023", ("pp 58/2023", "pp nomor 58 tahun 2023", "pp 58 tahun 2023")),
+            (("PMK 105/2025", pmk105_aliases), ("PMK 168/2023", pmk168_aliases))
+            if calc_result.get("subjek_pajak") == "bukan_pegawai"
+            else (("PMK 105/2025", pmk105_aliases), ("PP 58/2023", pp58_aliases))
         ),
     }
     norm_draft = re.sub(r"\s+", " ", draft).lower()

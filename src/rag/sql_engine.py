@@ -17,6 +17,7 @@ ALLOWED_TABLES: frozenset[str] = frozenset(
     {
         "ptkp_reference",
         "ter_rates",
+        "ter_daily_rates",
         "pasal17_brackets",
         "klu_dtp_2026",
     }
@@ -25,6 +26,7 @@ ALLOWED_TABLES: frozenset[str] = frozenset(
 ALLOWED_COLUMNS_BY_TABLE: dict[str, frozenset[str]] = {
     "ptkp_reference": frozenset({"kode_ptkp", "kategori_ter", "nilai_ptkp_tahunan", "deskripsi"}),
     "ter_rates": frozenset({"id", "kategori", "min_bruto", "max_bruto", "tarif_persen"}),
+    "ter_daily_rates": frozenset({"id", "min_bruto", "max_bruto", "tarif_persen", "dasar_hukum"}),
     "pasal17_brackets": frozenset({"lapisan", "min_pkp", "max_pkp", "tarif_persen"}),
     "klu_dtp_2026": frozenset(
         {"kode_klu", "nama_sektor", "deskripsi_klu", "eligible_dtp", "dasar_hukum"}
@@ -329,6 +331,27 @@ def lookup_ter_rate(
         LIMIT 1
         """,
         params={"kategori": kategori.strip().upper(), "bruto": int(penghasilan_bruto)},
+        db_path=db_path,
+    )
+    return res["rows"][0] if res["rows"] else None
+
+
+def lookup_ter_daily_rate(
+    penghasilan_bruto_harian: int,
+    *,
+    db_path: Path | None = None,
+) -> dict[str, Any] | None:
+    """Cari lapisan dan persentase TER Harian PP 58/2023 Lampiran huruf D (<= Rp 2,5 jt)."""
+    if penghasilan_bruto_harian < 0:
+        raise ValueError("Penghasilan bruto harian tidak boleh bernilai negatif.")
+    res = execute_safe_sql(
+        """
+        SELECT id, min_bruto, max_bruto, tarif_persen, dasar_hukum
+        FROM ter_daily_rates
+        WHERE :bruto BETWEEN min_bruto AND max_bruto
+        LIMIT 1
+        """,
+        params={"bruto": int(penghasilan_bruto_harian)},
         db_path=db_path,
     )
     return res["rows"][0] if res["rows"] else None

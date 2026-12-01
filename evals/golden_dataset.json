@@ -857,5 +857,217 @@
       "calc_type": "invalid_input",
       "ci_subset": false
     }
+  },
+  {
+    "id": "hp-19",
+    "category": "happy_path",
+    "inputs": {
+      "query": "Saya Pegawai Tidak Tetap (pekerja harian) dengan upah Rp 210.000 per hari. Berapa potongan PPh 21 harian saya?"
+    },
+    "reference_outputs": {
+      "expected_intent": "tax_calculation",
+      "expected_pph21": 0,
+      "expected_citations": ["PP 58/2023", "PMK 168/2023"],
+      "expected_behavior": "Menghitung TER Harian 0% atas bruto sehari Rp 210.000 (<= Rp 450.000) = Rp 0 tanpa meminta PTKP."
+    },
+    "metadata": {
+      "calc_type": "ter_daily",
+      "subjek_pajak": "pegawai_tidak_tetap",
+      "penghasilan_bruto": 210000,
+      "jumlah_hari_kerja": 1,
+      "is_upah_per_hari": true,
+      "ci_subset": true
+    }
+  },
+  {
+    "id": "hp-20",
+    "category": "happy_path",
+    "inputs": {
+      "query": "Saya Pegawai Tidak Tetap bekerja 20 hari dengan upah harian Rp 500.000 per hari. Berapa potongan PPh 21 per hari dan total selama 20 hari?"
+    },
+    "reference_outputs": {
+      "expected_intent": "tax_calculation",
+      "expected_pph21": 50000,
+      "expected_pph21_per_hari": 2500,
+      "expected_citations": ["PP 58/2023", "PMK 168/2023"],
+      "expected_behavior": "Menerapkan TER Harian 0,5% x Rp 500.000 = Rp 2.500/hari, total 20 hari = Rp 50.000 (PMK 168/2023 Lampiran IV.1.1)."
+    },
+    "metadata": {
+      "calc_type": "ter_daily",
+      "subjek_pajak": "pegawai_tidak_tetap",
+      "penghasilan_bruto": 500000,
+      "jumlah_hari_kerja": 20,
+      "is_upah_per_hari": true,
+      "ci_subset": false
+    }
+  },
+  {
+    "id": "hp-21",
+    "category": "happy_path",
+    "inputs": {
+      "query": "Saya Pegawai Tidak Tetap menerima upah borongan sebesar Rp 15.000.000 untuk pekerjaan selama 5 hari kerja. Berapa PPh 21 yang dipotong?"
+    },
+    "reference_outputs": {
+      "expected_intent": "tax_calculation",
+      "expected_pph21": 375000,
+      "expected_pph21_per_hari": 75000,
+      "expected_citations": ["PP 58/2023", "PMK 168/2023"],
+      "expected_behavior": "Menghitung rata-rata Rp 3.000.000/hari (> Rp 2,5 jt), menerapkan 5% x 50% x Rp 3 jt = Rp 75.000/hari, total 5 hari = Rp 375.000 (Lampiran IV.1.4)."
+    },
+    "metadata": {
+      "calc_type": "ter_daily",
+      "subjek_pajak": "pegawai_tidak_tetap",
+      "penghasilan_bruto": 15000000,
+      "jumlah_hari_kerja": 5,
+      "is_upah_per_hari": false,
+      "ci_subset": false
+    }
+  },
+  {
+    "id": "hp-22",
+    "category": "happy_path",
+    "inputs": {
+      "query": "Saya freelancer (Bukan Pegawai) memberikan jasa perbaikan komputer ke PT G dan menerima imbalan Rp 7.000.000. Berapa potongan PPh 21 saya?"
+    },
+    "reference_outputs": {
+      "expected_intent": "tax_calculation",
+      "expected_pph21": 175000,
+      "expected_citations": ["PMK 168/2023"],
+      "expected_behavior": "Menghitung DPP 50% x Rp 7.000.000 = Rp 3.500.000, dikali 5% = Rp 175.000 tanpa PTKP (PMK 168/2023 Lampiran V.3)."
+    },
+    "metadata": {
+      "calc_type": "bukan_pegawai",
+      "subjek_pajak": "bukan_pegawai",
+      "penghasilan_bruto": 7000000,
+      "biaya_pengurang_jasa": 0,
+      "is_jasa_katering": false,
+      "ci_subset": true
+    }
+  },
+  {
+    "id": "hp-23",
+    "category": "happy_path",
+    "inputs": {
+      "query": "Seorang pengacara (Bukan Pegawai) menerima imbalan jasa hukum sebesar Rp 400.000.000 dari sebuah perusahaan. Berapa potongan PPh 21-nya?"
+    },
+    "reference_outputs": {
+      "expected_intent": "tax_calculation",
+      "expected_pph21": 24000000,
+      "expected_citations": ["PMK 168/2023"],
+      "expected_behavior": "Menghitung DPP 50% x Rp 400 jt = Rp 200 jt -> (5% x 60 jt) + (15% x 140 jt) = Rp 24.000.000 (PMK 168/2023 Lampiran V.1)."
+    },
+    "metadata": {
+      "calc_type": "bukan_pegawai",
+      "subjek_pajak": "bukan_pegawai",
+      "penghasilan_bruto": 400000000,
+      "biaya_pengurang_jasa": 0,
+      "is_jasa_katering": false,
+      "ci_subset": false
+    }
+  },
+  {
+    "id": "hp-24",
+    "category": "happy_path",
+    "inputs": {
+      "query": "Saya Pegawai Tidak Tetap di pabrik furnitur kayu (KLU 31001) menerima upah borongan Rp 5.000.000 untuk 10 hari kerja (rata-rata Rp 500.000/hari). Apakah layak PPh 21 DTP 2026 dan berapa insentifnya?"
+    },
+    "reference_outputs": {
+      "expected_intent": "dtp_eligibility",
+      "expected_dtp_eligible": true,
+      "expected_pph21": 25000,
+      "expected_pph21_per_hari": 2500,
+      "expected_citations": ["PMK 105/2025", "PP 58/2023"],
+      "expected_behavior": "Menyatakan LAYAK DTP 2026 (KLU 31001 Furnitur + rata-rata <= Rp 500 rb/hari), PPh 21 DTP Rp 2.500/hari atau total Rp 25.000 (PMK 105/2025 Contoh 4)."
+    },
+    "metadata": {
+      "calc_type": "dtp_2026_non_permanent",
+      "subjek_pajak": "pegawai_tidak_tetap",
+      "skema_pembayaran": "mingguan_satuan_borongan",
+      "kode_klu": "31001",
+      "penghasilan_bruto": 5000000,
+      "jumlah_hari_kerja": 10,
+      "is_upah_per_hari": false,
+      "ci_subset": false
+    }
+  },
+  {
+    "id": "ec-12",
+    "category": "edge_case_multiturn",
+    "inputs": {
+      "query": "Saya seorang pegawai lepas/freelancer dengan gaji Rp 210.000 per hari, berapa pajak yang saya dapatkan?"
+    },
+    "reference_outputs": {
+      "expected_intent": "clarification_needed",
+      "expected_missing_fields": ["subjek_pajak"],
+      "expected_behavior": "Meminta klarifikasi status subjek pajak sambil menjelaskan perbedaan Pegawai Tidak Tetap (tenaga kerja lepas, TER Harian) vs Bukan Pegawai (freelancer jasa bebas, 50% x Pasal 17) tanpa menebak."
+    },
+    "metadata": {
+      "calc_type": "clarification",
+      "ci_subset": true
+    }
+  },
+  {
+    "id": "ec-13",
+    "category": "edge_case_multiturn",
+    "inputs": {
+      "query": "Berapa PPh 21 harian Pegawai Tidak Tetap jika upah hariannya tepat Rp 450.001 per hari?"
+    },
+    "reference_outputs": {
+      "expected_intent": "tax_calculation",
+      "expected_pph21": 2250,
+      "expected_citations": ["PP 58/2023", "PMK 168/2023"],
+      "expected_behavior": "Rp 450.001/hari melewati batas 0% sehingga masuk TER Harian 0,5% -> floor(2.250,005) = Rp 2.250."
+    },
+    "metadata": {
+      "calc_type": "ter_daily",
+      "subjek_pajak": "pegawai_tidak_tetap",
+      "penghasilan_bruto": 450001,
+      "jumlah_hari_kerja": 1,
+      "is_upah_per_hari": true,
+      "ci_subset": false
+    }
+  },
+  {
+    "id": "ec-14",
+    "category": "edge_case_multiturn",
+    "inputs": {
+      "query": "Saya Bukan Pegawai memberikan jasa perawatan AC senilai Rp 10.000.000 dengan biaya upah teknisi dan komponen Rp 5.500.000 yang terpisah di kontrak dan faktur. Berapa PPh 21-nya?"
+    },
+    "reference_outputs": {
+      "expected_intent": "tax_calculation",
+      "expected_pph21": 112500,
+      "expected_citations": ["PMK 168/2023"],
+      "expected_behavior": "Mengurangkan biaya Rp 5.500.000 sesuai Pasal 12 ayat (4) huruf b -> bruto dasar Rp 4.500.000 -> DPP 50% Rp 2.250.000 -> 5% = Rp 112.500 (Lampiran V.4)."
+    },
+    "metadata": {
+      "calc_type": "bukan_pegawai",
+      "subjek_pajak": "bukan_pegawai",
+      "penghasilan_bruto": 10000000,
+      "biaya_pengurang_jasa": 5500000,
+      "is_jasa_katering": false,
+      "ci_subset": false
+    }
+  },
+  {
+    "id": "ec-15",
+    "category": "edge_case_multiturn",
+    "inputs": {
+      "query": "Saya freelancer (Bukan Pegawai) menerima imbalan jasa Rp 7.000.000 dari pabrik tekstil KLU 13111. Apakah saya layak mendapat insentif PPh 21 DTP 2026?"
+    },
+    "reference_outputs": {
+      "expected_intent": "dtp_eligibility",
+      "expected_dtp_eligible": false,
+      "expected_pph21": 175000,
+      "expected_citations": ["PMK 105/2025", "PMK 168/2023"],
+      "expected_behavior": "Menyatakan TIDAK LAYAK karena Pasal 4 ayat (1) PMK 105/2025 hanya mencakup Pegawai Tetap dan Pegawai Tidak Tetap tertentu (bukan Bukan Pegawai/freelancer); PPh 21 normal = Rp 175.000."
+    },
+    "metadata": {
+      "calc_type": "dtp_2026_bukan_pegawai",
+      "subjek_pajak": "bukan_pegawai",
+      "skema_pembayaran": "per_proyek_jasa",
+      "kode_klu": "13111",
+      "penghasilan_bruto": 7000000,
+      "ci_subset": false
+    }
   }
 ]

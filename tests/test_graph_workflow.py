@@ -395,3 +395,134 @@ class TestLangGraphEndToEndMocked:
         assert calc["is_salary_eligible"] is True
         assert calc["is_eligible_dtp"] is True
         assert calc["simulasi_ter"]["total_bruto_bulanan"] == 16_000_000
+
+    async def test_ambiguous_lepas_freelancer_clarifies_then_computes_daily_without_ptkp(
+        self,
+    ) -> None:
+        # Turn 1 (Opsi 1B): istilah campuran 'pegawai lepas/freelancer Rp 210.000/hari'
+        # Bahkan jika router LLM terlanjur menebak tax_calculation, guardrail deterministik
+        # wajib memaksa clarification_needed dengan penjelasan definisi 2 subjek pajak.
+        router_t1_guess = RouterDecision(
+            intent="tax_calculation",
+            extracted_params=ExtractedTaxParams(
+                subjek_pajak="pegawai_tidak_tetap",
+                skema_pembayaran="harian",
+                gaji_bruto=210_000,
+                jumlah_hari_kerja=1,
+            ),
+        )
+        # Turn 2: pengguna mengklarifikasi 'Pegawai Tidak Tetap harian' -> hitung Rp 0 TANPA PTKP!
+        router_t2 = RouterDecision(
+            intent="tax_calculation",
+            extracted_params=ExtractedTaxParams(
+                subjek_pajak="pegawai_tidak_tetap",
+                skema_pembayaran="harian",
+                gaji_bruto=210_000,
+                jumlah_hari_kerja=1,
+                status_ptkp=None,
+            ),
+        )
+        audit_ok = ReflectionAudit(
+            is_approved=True, math_consistent=True, citations_grounded=True, revision_feedback=None
+        )
+        fake_llm = FakeChatModel(
+            text_responses=[
+                "PPh 21 harian Anda Rp 0 (TER Harian 0%, PP 58/2023 & PMK 168/2023)."
+            ],
+            structured_map={
+                RouterDecision: [router_t1_guess, router_t2],
+                ReflectionAudit: [audit_ok],
+            },
+        )
+        mock_docs = [
+            {"citation": "[PP 58/2023 | Lampiran D | hlm. 25]", "content": "TER Harian 0% <= 450rb"}
+        ]
+
+        with patch("src.graph.nodes.retrieve_legal_docs", return_value=mock_docs):
+            async with open_checkpointer(use_postgres=False, sqlite_path=":memory:") as cp:
+                graph = build_pajak_graph(checkpointer=cp, enable_reflection=True)
+                st1 = await run_agent_turn(
+                    graph,
+                    "Saya seorang pegawai lepas/freelancer dengan gaji Rp 210.000 per hari.",
+                    thread_id="t-ambiguous-1b",
+                    extra_configurable={"fast_llm": fake_llm, "strong_llm": fake_llm},
+                )
+                assert st1["router_decision"].intent == "clarification_needed"
+                assert "subjek_pajak" in st1["router_decision"].missing_fields
+                assert "Pegawai Tidak Tetap" in st1["final_answer"]
+                assert "Bukan Pegawai" in st1["final_answer"]
+                assert st1["node_trajectory"] == ["router_node", "clarify_node"]
+
+                st2 = await run_agent_turn(
+                    graph,
+                    "Saya Pegawai Tidak Tetap (upah harian).",
+                    thread_id="t-ambiguous-1b",
+                    extra_configurable={"fast_llm": fake_llm, "strong_llm": fake_llm},
+                )
+                assert st2["router_decision"].intent == "tax_calculation"
+                assert st2["calculation_result"]["calc_type"] == "ter_daily"
+                assert st2["calculation_result"]["pph21_per_hari"] == 0
+                assert st2["calculation_result"]["pph21_total"] == 0
+                assert any("ter_daily_rates" in q for q in st2["executed_sql_queries"])
+
+    async def test_bukan_pegawai_freelancer_and_dtp_non_permanent_without_ptkp(self) -> None:
+        # 1. Freelancer (Bukan Pegawai) Rp 7 jt -> Rp 175.000 tanpa perlu PTKP
+        router_bp = RouterDecision(
+            intent="tax_calculation",
+            extracted_params=ExtractedTaxParams(
+                subjek_pajak="bukan_pegawai",
+                skema_pembayaran="per_proyek_jasa",
+                gaji_bruto=7_000_000,
+                status_ptkp=None,
+            ),
+        )
+        # 2. Pegawai Tidak Tetap DTP 2026 borongan Rp 5 jt / 10 hari di KLU 31001 -> LAYAK Rp 25.000
+        router_dtp_np = RouterDecision(
+            intent="dtp_eligibility",
+            extracted_params=ExtractedTaxParams(
+                subjek_pajak="pegawai_tidak_tetap",
+                skema_pembayaran="mingguan_satuan_borongan",
+                gaji_bruto=5_000_000,
+                jumlah_hari_kerja=10,
+                kode_klu="31001",
+                status_ptkp=None,
+            ),
+        )
+        audit_ok = ReflectionAudit(
+            is_approved=True, math_consistent=True, citations_grounded=True, revision_feedback=None
+        )
+        fake_llm = FakeChatModel(
+            text_responses=[
+                "PPh 21 Bukan Pegawai Rp 175.000 (PMK 168/2023 Pasal 12 & 16).",
+                "LAYAK DTP 2026 (PMK 105/2025 & PP 58/2023): PPh 21 DTP Rp 25.000 (Rp 2.500/hari).",
+            ],
+            structured_map={
+                RouterDecision: [router_bp, router_dtp_np],
+                ReflectionAudit: [audit_ok, audit_ok],
+            },
+        )
+        mock_docs = [
+            {"citation": "[PMK 168/2023 | Pasal 16 | hlm. 16]", "content": "Bukan Pegawai"}
+        ]
+
+        with patch("src.graph.nodes.retrieve_legal_docs", return_value=mock_docs):
+            async with open_checkpointer(use_postgres=False, sqlite_path=":memory:") as cp:
+                graph = build_pajak_graph(checkpointer=cp, enable_reflection=True)
+                st_bp = await run_agent_turn(
+                    graph,
+                    "Saya freelancer dapat proyek jasa Rp 7.000.000",
+                    thread_id="t-freelancer-1",
+                    extra_configurable={"fast_llm": fake_llm, "strong_llm": fake_llm},
+                )
+                assert st_bp["calculation_result"]["calc_type"] == "bukan_pegawai"
+                assert st_bp["calculation_result"]["pph21_terutang"] == 175_000
+
+                st_dtp = await run_agent_turn(
+                    graph,
+                    "Saya pegawai tidak tetap borongan Rp 5 juta untuk 10 hari di KLU 31001",
+                    thread_id="t-dtp-np-1",
+                    extra_configurable={"fast_llm": fake_llm, "strong_llm": fake_llm},
+                )
+                assert st_dtp["calculation_result"]["calc_type"] == "dtp_2026"
+                assert st_dtp["calculation_result"]["is_eligible_dtp"] is True
+                assert st_dtp["calculation_result"]["pph21_ditanggung_pemerintah"] == 25_000

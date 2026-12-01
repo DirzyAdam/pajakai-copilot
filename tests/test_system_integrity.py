@@ -47,6 +47,7 @@ class TestKnowledgeBaseAndEvalArtifacts:
         for csv_name in (
             "ptkp_reference.csv",
             "ter_rates.csv",
+            "ter_daily_rates.csv",
             "pasal17_brackets.csv",
             "klu_dtp_2026.csv",
         ):
@@ -62,6 +63,15 @@ class TestKnowledgeBaseAndEvalArtifacts:
             for prev, curr in pairwise(rows):
                 assert curr["min_bruto"] == prev["max_bruto"] + 1
                 assert curr["tarif_persen"] > prev["tarif_persen"]
+
+        daily_rows = execute_safe_sql(
+            "SELECT min_bruto, max_bruto, tarif_persen FROM ter_daily_rates ORDER BY min_bruto ASC"
+        )["rows"]
+        assert len(daily_rows) == 2
+        assert daily_rows[0]["min_bruto"] == 0
+        assert daily_rows[0]["max_bruto"] == 450_000
+        assert daily_rows[1]["min_bruto"] == 450_001
+        assert daily_rows[1]["max_bruto"] == 2_500_000
 
     def test_legal_chunks_json_corpus_is_consistent_and_zero_pickle(self) -> None:
         chunks_file = PROJECT_ROOT / "data" / "legal_chunks.json"
@@ -79,7 +89,7 @@ class TestKnowledgeBaseAndEvalArtifacts:
         assert len(chunks) == payload["total_chunks"]
         assert all(str(ch.get("fts_tokens", "")).strip() for ch in chunks)
 
-    def test_pajak_db_contains_only_four_official_tables_and_matches_csvs(self) -> None:
+    def test_pajak_db_contains_only_five_official_tables_and_matches_csvs(self) -> None:
         db_path = PROJECT_ROOT / "data" / "pajak.db"
         conn = sqlite3.connect(f"{db_path.resolve().as_uri()}?mode=ro", uri=True)
         try:
@@ -91,7 +101,13 @@ class TestKnowledgeBaseAndEvalArtifacts:
 
         tables = {name for obj_type, name in objects if obj_type == "table"}
         forbidden_types = {obj_type for obj_type, _ in objects if obj_type in ("trigger", "view")}
-        assert tables == {"ptkp_reference", "ter_rates", "pasal17_brackets", "klu_dtp_2026"}
+        assert tables == {
+            "ptkp_reference",
+            "ter_rates",
+            "ter_daily_rates",
+            "pasal17_brackets",
+            "klu_dtp_2026",
+        }
         assert not forbidden_types
 
         csv_dir = PROJECT_ROOT / "data" / "seed_csv"

@@ -30,6 +30,8 @@ from src.ui.chat_history import (
 from src.ui.mcp_tools import (
     cari_pasal_pph21,
     cek_kelayakan_dtp_2026,
+    hitung_pph21_bukan_pegawai,
+    hitung_pph21_pegawai_tidak_tetap,
     hitung_pph21_ter,
     hitung_rekonsiliasi_desember,
 )
@@ -50,8 +52,10 @@ from src.ui.theme import (
     format_idr,
     format_markdown_for_ui,
     format_node_label,
+    render_bukan_pegawai_slip_html,
     render_december_slip_html,
     render_dtp_slip_html,
+    render_ter_daily_slip_html,
     render_ter_slip_html,
     render_validation_error_html,
 )
@@ -111,6 +115,20 @@ DTP_SALARY_PRESETS: tuple[tuple[str, int], ...] = (
     ("Rp 8,5 Jt", 8_500_000),
     ("Rp 10 Jt (Batas)", 10_000_000),
     ("Rp 12 Jt (> Batas)", 12_000_000),
+)
+
+FLEX_MODE_CHOICES: list[tuple[str, str]] = [
+    ("Pegawai Tidak Tetap — Upah Harian (TER Harian)", "harian"),
+    ("Pegawai Tidak Tetap — Borongan / Mingguan / Satuan", "borongan"),
+    ("Bukan Pegawai — Freelancer / Tenaga Ahli / Imbalan Jasa", "bukan_pegawai"),
+]
+
+# Preset Sub-Tab 4: (label, mode, nominal, jumlah_hari, biaya_pengurang, katering)
+FLEX_PRESETS: tuple[tuple[str, str, int, int, int, bool], ...] = (
+    ("Harian Rp 210 rb", "harian", 210_000, 1, 0, False),
+    ("Harian Rp 500 rb", "harian", 500_000, 1, 0, False),
+    ("Borongan Rp 15 Jt (5 hr)", "borongan", 15_000_000, 5, 0, False),
+    ("Freelancer Rp 7 Jt", "bukan_pegawai", 7_000_000, 1, 0, False),
 )
 
 
@@ -200,6 +218,21 @@ def _build_reasoning_summary(
                 "**Output Kalkulator Python (`Decimal`):** "
                 f"TER Kategori `{calc_res['kategori_ter']}` (`{calc_res['tarif_ter_persen']}%`) → "
                 f"PPh 21 = **{format_idr(calc_res['pph21_bulanan'])}**"
+            )
+        elif ctype == "ter_daily":
+            blocks.append(
+                "**Output Kalkulator Python (`Decimal`):** "
+                f"Pegawai Tidak Tetap ({calc_res['skema_tarif']}, "
+                f"{calc_res['jumlah_hari_kerja']} hr) → PPh 21 = "
+                f"**{format_idr(calc_res['pph21_per_hari'])}/hr** "
+                f"(Total **{format_idr(calc_res['pph21_total'])}**)"
+            )
+        elif ctype == "bukan_pegawai":
+            blocks.append(
+                "**Output Kalkulator Python (`Decimal`):** "
+                f"Bukan Pegawai / Freelancer (DPP 50% = {format_idr(calc_res['dpp_50_persen'])}) "
+                f"→ PPh 21 = **{format_idr(calc_res['pph21_terutang'])}** "
+                f"(efektif `{calc_res['tarif_efektif_persen']}%`)"
             )
         elif ctype == "december_reconciliation":
             blocks.append(
@@ -495,6 +528,145 @@ def _run_quick_december_panel(
     return _format_dec_readout(bruto_tahunan, dipotong_jan_nov, bulan_kerja), slip_html, res
 
 
+def _format_flex_readout(
+    mode: str,
+    bruto: float,
+    jumlah_hari: int,
+    biaya_pengurang: float,
+) -> str:
+    """Bangun pita ringkasan HTML untuk Sub-Tab 4 (Pegawai Tidak Tetap & Bukan Pegawai)."""
+    bruto_v = float(bruto or 0)
+    hari_v = max(1, int(jumlah_hari or 1))
+    if mode == "bukan_pegawai":
+        biaya_v = float(biaya_pengurang or 0)
+        return (
+            "<div class='pajakai-readout'>"
+            f"<span>Imbalan Bruto: <strong>{format_idr(bruto_v)}</strong> · "
+            f"Pengurang Jasa: <strong>{format_idr(biaya_v)}</strong></span>"
+            "<span>Skema: <strong>50% × Pasal 17 (Tanpa PTKP)</strong></span>"
+            "</div>"
+        )
+    if mode == "borongan":
+        avg_v = bruto_v / hari_v
+        return (
+            "<div class='pajakai-readout'>"
+            f"<span>Total Borongan: <strong>{format_idr(bruto_v)}</strong> ({hari_v} hari)</span>"
+            f"<span>Rata-Rata: <strong>{format_idr(avg_v)}/hari</strong></span>"
+            "</div>"
+        )
+    return (
+        "<div class='pajakai-readout'>"
+        f"<span>Upah Harian: <strong>{format_idr(bruto_v)}/hari</strong> ({hari_v} hari)</span>"
+        f"<span>Total Bruto: <strong>{format_idr(bruto_v * hari_v)}</strong></span>"
+        "</div>"
+    )
+
+
+def _run_quick_flex_panel(
+    mode: str,
+    bruto: float,
+    jumlah_hari: int,
+    biaya_pengurang: float,
+    is_katering: bool,
+) -> tuple[str, str, dict[str, Any], Any, Any, Any]:
+    """Jalankan kalkulator cepat Pegawai Tidak Tetap / Bukan Pegawai ($0 LLM) & atur visibilitas."""
+    is_bp = mode == "bukan_pegawai"
+    hari_val = int(jumlah_hari) if jumlah_hari is not None else 1
+    if is_bp:
+        res = hitung_pph21_bukan_pegawai(
+            penghasilan_bruto=float(bruto or 0),
+            biaya_pengurang_jasa=float(biaya_pengurang or 0),
+            is_jasa_katering=bool(is_katering),
+        )
+        slip_html = (
+            render_bukan_pegawai_slip_html(res)
+            if res.get("status") == "ok"
+            else render_validation_error_html(str(res.get("message", "Input tidak valid.")))
+        )
+    else:
+        res = hitung_pph21_pegawai_tidak_tetap(
+            penghasilan_bruto=float(bruto or 0),
+            jumlah_hari_kerja=hari_val,
+            is_upah_per_hari=(mode == "harian"),
+        )
+        slip_html = (
+            render_ter_daily_slip_html(res)
+            if res.get("status") == "ok"
+            else render_validation_error_html(str(res.get("message", "Input tidak valid.")))
+        )
+    readout = _format_flex_readout(mode, bruto, hari_val, biaya_pengurang)
+    return (
+        readout,
+        slip_html,
+        res,
+        gr.update(visible=not is_bp),
+        gr.update(visible=is_bp),
+        gr.update(visible=is_bp),
+    )
+
+
+def _apply_flex_preset(
+    mode: str,
+    nominal: int,
+    hari: int,
+    biaya: int,
+    katering: bool,
+) -> tuple[str, int, int, int, bool]:
+    """Terapkan kombinasi preset cepat untuk Sub-Tab 4 (Tidak Tetap & Freelancer)."""
+    return mode, nominal, hari, biaya, katering
+
+
+def _build_flex_handoff_prompt(
+    mode: str,
+    bruto: float,
+    jumlah_hari: int,
+    biaya_pengurang: float,
+    is_katering: bool,
+) -> str:
+    """Susun prompt handoff 1-klik dari Sub-Tab 4 (Tidak Tetap & Freelancer) ke Tab AI Chat."""
+    bruto_s = format_idr(float(bruto or 0))
+    hari_v = max(1, int(jumlah_hari or 1))
+    if mode == "bukan_pegawai":
+        extra = (
+            " untuk jasa katering"
+            if is_katering
+            else (
+                f" dengan biaya tenaga kerja/material dipisahkan kontrak "
+                f"{format_idr(float(biaya_pengurang or 0))}"
+                if float(biaya_pengurang or 0) > 0
+                else ""
+            )
+        )
+        return (
+            f"Saya Bukan Pegawai (freelancer pemberi jasa) menerima imbalan bruto {bruto_s}"
+            f"{extra}. Tolong hitung potongan PPh 21 dan jelaskan dasar pasal PMK 168/2023-nya."
+        )
+    if mode == "borongan":
+        return (
+            f"Saya Pegawai Tidak Tetap menerima upah borongan sebesar {bruto_s} untuk "
+            f"{hari_v} hari kerja. Tolong hitung PPh 21 dan jelaskan dasar hukumnya."
+        )
+    hari_part = f" selama {hari_v} hari kerja" if hari_v > 1 else ""
+    return (
+        f"Saya Pegawai Tidak Tetap (pekerja harian) menerima upah harian sebesar {bruto_s} "
+        f"per hari{hari_part}. Tolong hitung PPh 21 dan jelaskan dasar hukum PP 58/2023 & "
+        "PMK 168/2023-nya."
+    )
+
+
+def _handoff_flex_to_chat(
+    mode: str,
+    bruto: float,
+    jumlah_hari: int,
+    biaya_pengurang: float,
+    is_katering: bool,
+) -> tuple[Any, str]:
+    """Pindahkan fokus ke Tab Chat dengan prompt Pegawai Tidak Tetap / Freelancer terisi."""
+    return gr.Tabs(selected="tab_chat"), _build_flex_handoff_prompt(
+        mode, bruto, jumlah_hari, biaya_pengurang, is_katering
+    )
+
+
 def _search_klu_table(keyword: str) -> list[list[Any]]:
     """Cari baris direktori 133 kode KLU PMK 105/2025 di SQLite berdasarkan kata kunci."""
     kw = (keyword or "").strip()
@@ -641,6 +813,9 @@ def create_gradio_blocks(
     )
     init_dec_readout, init_dec_slip, init_dec_json = _run_quick_december_panel(
         240_000_000, "K/1", 17_600_000, 3_600_000, 0, 12
+    )
+    init_flex_readout, init_flex_slip, init_flex_json, *_ = _run_quick_flex_panel(
+        "harian", 210_000, 1, 0, False
     )
 
     async def _handle_delete_active_session(
@@ -931,8 +1106,9 @@ def create_gradio_blocks(
 
             with gr.Accordion("🔌 Integrasi MCP Server & API", open=False):
                 gr.Markdown(
-                    "Hubungkan **4 Tool Pajak Indonesia** (`hitung_pph21_ter`, "
+                    "Hubungkan **6 Tool Pajak Indonesia** (`hitung_pph21_ter`, "
                     "`hitung_rekonsiliasi_desember`, `cek_kelayakan_dtp_2026`, "
+                    "`hitung_pph21_pegawai_tidak_tetap`, `hitung_pph21_bukan_pegawai`, "
                     "`cari_pasal_pph21`) ke **Cursor** atau **Claude Desktop**:"
                 )
                 mcp_base_url = (
@@ -951,8 +1127,8 @@ def create_gradio_blocks(
             gr.Markdown(
                 "---\n"
                 "**Cakupan Regulasi Resmi:**\n"
-                "- PP 58/2023 (125 Lapisan TER A/B/C)\n"
-                "- PMK 168/2023 (Rekonsiliasi Pasal 17)\n"
+                "- PP 58/2023 (125 TER Bulanan + 2 TER Harian)\n"
+                "- PMK 168/2023 (Tetap, Tidak Tetap, & Bukan Pegawai)\n"
                 "- PMK 105/2025 (133 KLU DTP 2026)\n"
                 "- Frankfurter API (Kurs Referensi ECB)"
             )
@@ -996,8 +1172,8 @@ def create_gradio_blocks(
                     stop_btn=True,
                     elem_classes=["pajakai-composer"],
                     placeholder=(
-                        "Tanyakan simulasi PPh 21 (gaji, THR, valas USD/SGD, KLU DTP 2026, "
-                        "atau dasar pasal regulasi)..."
+                        "Tanyakan simulasi PPh 21 (gaji tetap, pekerja lepas/harian, freelancer, "
+                        "valas USD/SGD, KLU DTP 2026, atau dasar pasal regulasi)..."
                     ),
                 )
                 gr.HTML(
@@ -1212,6 +1388,90 @@ def create_gradio_blocks(
                             ):
                                 dec_json = gr.JSON(value=init_dec_json)
 
+                    # Sub-Tab 2.4: Pegawai Tidak Tetap (Pekerja Lepas) & Bukan Pegawai (Freelancer)
+                    with gr.Tab("4. Tidak Tetap & Freelancer"), gr.Row(equal_height=False):
+                        with gr.Column(scale=5, elem_classes=["pajakai-calc-card"]):
+                            gr.HTML(
+                                "<div class='pajakai-section-label'>"
+                                "Preset Skenario Pekerja Lepas &amp; Freelancer</div>"
+                            )
+                            with gr.Row(elem_classes=["pajakai-preset-row"]):
+                                flex_preset_btns: list[
+                                    tuple[gr.Button, str, int, int, int, bool]
+                                ] = []
+                                for lbl, p_mode, p_amt, p_hari, p_biaya, p_kat in FLEX_PRESETS:
+                                    btn = gr.Button(
+                                        lbl,
+                                        size="sm",
+                                        variant="secondary",
+                                        elem_classes=["pajakai-preset-btn"],
+                                    )
+                                    flex_preset_btns.append(
+                                        (btn, p_mode, p_amt, p_hari, p_biaya, p_kat)
+                                    )
+
+                            flex_mode = gr.Radio(
+                                choices=FLEX_MODE_CHOICES,
+                                value="harian",
+                                label="Subjek Pajak & Skema Pembayaran (PMK 168/2023)",
+                                info=(
+                                    "Pegawai Tidak Tetap memakai TER Harian / Pasal 17; "
+                                    "Bukan Pegawai (Freelancer) memakai 50% × Bruto × Pasal 17 "
+                                    "(keduanya tanpa PTKP)."
+                                ),
+                            )
+                            flex_bruto = gr.Number(
+                                label="Nominal Bruto — Upah Harian / Total Borongan / Jasa (Rp)",
+                                info="Isi upah per hari (mode Harian) atau total imbalan/borongan",
+                                value=210_000,
+                                minimum=0,
+                                step=50_000,
+                                precision=0,
+                            )
+                            flex_hari = gr.Number(
+                                label="Jumlah Hari Kerja",
+                                info="Total hari kerja (harian) atau pembagi rata-rata borongan",
+                                value=1,
+                                minimum=1,
+                                step=1,
+                                precision=0,
+                                visible=True,
+                            )
+                            flex_biaya = gr.Number(
+                                label="Pengurang Biaya Tenaga Kerja / Material / Pihak Ketiga (Rp)",
+                                info=(
+                                    "Khusus jasa non-katering jika dipisahkan dalam kontrak & "
+                                    "didukung faktur (Pasal 12 ayat (4) huruf b PMK 168/2023)"
+                                ),
+                                value=0,
+                                minimum=0,
+                                step=100_000,
+                                precision=0,
+                                visible=False,
+                            )
+                            flex_katering = gr.Checkbox(
+                                label="Jasa Katering (bruto penuh tanpa pengurang biaya)",
+                                value=False,
+                                visible=False,
+                            )
+                            flex_readout = gr.HTML(value=init_flex_readout)
+                            flex_btn = gr.Button(
+                                "Hitung PPh 21 Tidak Tetap / Freelancer",
+                                variant="primary",
+                            )
+
+                        with gr.Column(scale=6):
+                            flex_slip = gr.HTML(value=init_flex_slip)
+                            flex_ask_ai_btn = gr.Button(
+                                "💬 Tanyakan Dasar Hukum & Rincian ke AI →",
+                                variant="secondary",
+                                size="sm",
+                            )
+                            with gr.Accordion(
+                                "🔍 Detail JSON Deterministik (Developer)", open=False
+                            ):
+                                flex_json = gr.JSON(value=init_flex_json)
+
         # === Event Bindings (100% Callback Internal UI Bertanda api_visibility="private") ===
         chat_inputs = [
             user_box,
@@ -1339,6 +1599,17 @@ def create_gradio_blocks(
             outputs=chat_outputs,
             api_visibility="private",
         )
+        handoff_flex_evt = flex_ask_ai_btn.click(
+            fn=_handoff_flex_to_chat,
+            inputs=[flex_mode, flex_bruto, flex_hari, flex_biaya, flex_katering],
+            outputs=[main_tabs, user_box],
+            api_visibility="private",
+        ).then(
+            fn=_chat_stream_handler,
+            inputs=chat_inputs,
+            outputs=chat_outputs,
+            api_visibility="private",
+        )
 
         # Tombol Stop bawaan composer membatalkan seluruh aliran streaming yang sedang berjalan
         user_box.stop(
@@ -1349,6 +1620,7 @@ def create_gradio_blocks(
                 handoff_ter_evt,
                 handoff_dtp_evt,
                 handoff_dec_evt,
+                handoff_flex_evt,
             ],
             api_visibility="private",
         )
@@ -1460,13 +1732,40 @@ def create_gradio_blocks(
                 api_visibility="private",
             )
 
-        # Ekspos TEPAT 4 fungsi pajak Indonesia sebagai Public MCP Server Tools.
+        # Reaktivitas Kalkulator Sub-Tab 4: Pegawai Tidak Tetap & Bukan Pegawai (Freelancer)
+        for btn, p_mode, p_amt, p_hari, p_biaya, p_kat in flex_preset_btns:
+            btn.click(
+                fn=partial(_apply_flex_preset, p_mode, p_amt, p_hari, p_biaya, p_kat),
+                inputs=None,
+                outputs=[flex_mode, flex_bruto, flex_hari, flex_biaya, flex_katering],
+                api_visibility="private",
+            )
+        flex_inputs = [flex_mode, flex_bruto, flex_hari, flex_biaya, flex_katering]
+        flex_outputs = [flex_readout, flex_slip, flex_json, flex_hari, flex_biaya, flex_katering]
+        flex_btn.click(
+            fn=_run_quick_flex_panel,
+            inputs=flex_inputs,
+            outputs=flex_outputs,
+            api_visibility="private",
+        )
+        for comp in flex_inputs:
+            comp.change(
+                fn=_run_quick_flex_panel,
+                inputs=flex_inputs,
+                outputs=flex_outputs,
+                trigger_mode="always_last",
+                api_visibility="private",
+            )
+
+        # Ekspos TEPAT 6 fungsi pajak Indonesia sebagai Public MCP Server Tools.
         # queue=False mengaktifkan in-process fast path Gradio MCP (tanpa HTTP loopback ke
         # root_url eksternal) sehingga kebal terhadap port-mapping Docker & proxy Cloud Run.
         for mcp_fn in (
             hitung_pph21_ter,
             hitung_rekonsiliasi_desember,
             cek_kelayakan_dtp_2026,
+            hitung_pph21_pegawai_tidak_tetap,
+            hitung_pph21_bukan_pegawai,
             cari_pasal_pph21,
         ):
             gr.api(

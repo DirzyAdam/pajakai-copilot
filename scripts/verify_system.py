@@ -325,6 +325,7 @@ def verify_knowledge_base(*, check_live: bool = False) -> bool:
     csv_files = (
         "data/seed_csv/ptkp_reference.csv",
         "data/seed_csv/ter_rates.csv",
+        "data/seed_csv/ter_daily_rates.csv",
         "data/seed_csv/pasal17_brackets.csv",
         "data/seed_csv/klu_dtp_2026.csv",
     )
@@ -333,13 +334,14 @@ def verify_knowledge_base(*, check_live: bool = False) -> bool:
     _print(
         "PASS" if csv_ok else "FAIL",
         "CSV Seed Files",
-        "4 berkas CSV resmi tersedia" if csv_ok else f"Hilang: {missing_csv}",
+        "5 berkas CSV resmi tersedia" if csv_ok else f"Hilang: {missing_csv}",
     )
     ok = ok and csv_ok
 
     expected_counts = {
         "ptkp_reference": 8,
         "ter_rates": 125,
+        "ter_daily_rates": 2,
         "pasal17_brackets": 5,
         "klu_dtp_2026": 133,
     }
@@ -370,6 +372,12 @@ def verify_knowledge_base(*, check_live: bool = False) -> bool:
         )
         ok = ok and continuous
 
+    from src.tools.calculators import (
+        calculate_pph21_bukan_pegawai,
+        calculate_pph21_pegawai_tidak_tetap_harian,
+        evaluate_dtp_2026_eligibility,
+    )
+
     cases = load_and_validate_golden_dataset()
     brackets = get_pasal17_brackets()
     mismatches: list[str] = []
@@ -388,6 +396,24 @@ def verify_knowledge_base(*, check_live: bool = False) -> bool:
                 or ter["tarif_persen"] != ref["expected_ter_rate"]
                 or calc_pph != ref["expected_pph21"]
             ):
+                mismatches.append(c["id"])
+        elif calc_type == "ter_daily":
+            res_d = calculate_pph21_pegawai_tidak_tetap_harian(
+                meta["penghasilan_bruto"],
+                jumlah_hari_kerja=meta.get("jumlah_hari_kerja", 1),
+                is_upah_per_hari=meta.get("is_upah_per_hari", True),
+            )
+            verified_numeric += 1
+            if res_d.pph21_total != ref["expected_pph21"]:
+                mismatches.append(c["id"])
+        elif calc_type == "bukan_pegawai":
+            res_bp = calculate_pph21_bukan_pegawai(
+                meta["penghasilan_bruto"],
+                biaya_pengurang_jasa=meta.get("biaya_pengurang_jasa", 0),
+                is_jasa_katering=meta.get("is_jasa_katering", False),
+            )
+            verified_numeric += 1
+            if res_bp.pph21_terutang != ref["expected_pph21"]:
                 mismatches.append(c["id"])
         elif calc_type == "december_reconciliation":
             ptkp = lookup_ptkp(meta["status_ptkp"])
@@ -417,6 +443,27 @@ def verify_knowledge_base(*, check_live: bool = False) -> bool:
                 eligible != ref["expected_dtp_eligible"]
                 or ter["tarif_persen"] != ref["expected_ter_rate"]
                 or calc_pph != ref["expected_pph21"]
+            ):
+                mismatches.append(c["id"])
+        elif calc_type in ("dtp_2026_non_permanent", "dtp_2026_bukan_pegawai"):
+            res_dtp = evaluate_dtp_2026_eligibility(
+                bruto_tetap_teratur=meta["penghasilan_bruto"],
+                status_ptkp=None,
+                kode_klu=meta["kode_klu"],
+                subjek_pajak=meta["subjek_pajak"],
+                skema_pembayaran=meta["skema_pembayaran"],
+                jumlah_hari_kerja=meta.get("jumlah_hari_kerja", 1),
+                is_upah_per_hari=meta.get("is_upah_per_hari", True),
+            )
+            actual_tax = (
+                res_dtp.pph21_ditanggung_pemerintah
+                if res_dtp.is_eligible_dtp
+                else res_dtp.pph21_dipotong_pegawai
+            )
+            verified_numeric += 1
+            if (
+                res_dtp.is_eligible_dtp != ref["expected_dtp_eligible"]
+                or actual_tax != ref["expected_pph21"]
             ):
                 mismatches.append(c["id"])
 
@@ -678,6 +725,8 @@ def verify_api_and_mcp(*, check_live: bool = False) -> bool:
     from src.ui.gradio_app import create_gradio_blocks
     from src.ui.mcp_tools import (
         cek_kelayakan_dtp_2026,
+        hitung_pph21_bukan_pegawai,
+        hitung_pph21_pegawai_tidak_tetap,
         hitung_pph21_ter,
         hitung_rekonsiliasi_desember,
     )
@@ -726,6 +775,8 @@ def verify_api_and_mcp(*, check_live: bool = False) -> bool:
         == 1_510_000
     )
     dtp_ok = cek_kelayakan_dtp_2026(8_500_000, "TK/0", "13111").get("is_eligible_dtp") is True
+    ptt_ok = hitung_pph21_pegawai_tidak_tetap(210_000, 1, True).get("pph21_per_hari") == 0
+    bp_ok = hitung_pph21_bukan_pegawai(7_000_000).get("pph21_terutang") == 175_000
 
     blocks = create_gradio_blocks(
         graph_getter=lambda: None,
@@ -739,15 +790,23 @@ def verify_api_and_mcp(*, check_live: bool = False) -> bool:
     expected_tools = [
         "cari_pasal_pph21",
         "cek_kelayakan_dtp_2026",
+        "hitung_pph21_bukan_pegawai",
+        "hitung_pph21_pegawai_tidak_tetap",
         "hitung_pph21_ter",
         "hitung_rekonsiliasi_desember",
     ]
-    mcp_ok = ter_ok and dec_ok and dtp_ok and public_tools == expected_tools and all(
-        dep.queue is False for dep in public_fns
+    mcp_ok = (
+        ter_ok
+        and dec_ok
+        and dtp_ok
+        and ptt_ok
+        and bp_ok
+        and public_tools == expected_tools
+        and all(dep.queue is False for dep in public_fns)
     )
     _print(
         "PASS" if mcp_ok else "FAIL",
-        "Registrasi 4 Public MCP Tools (Fast Path)",
+        "Registrasi 6 Public MCP Tools (Fast Path)",
         str(public_tools),
     )
     ok = ok and mcp_ok
@@ -830,7 +889,7 @@ async def _verify_api_and_mcp_live() -> bool:
                     call_ok = "200000" in raw
 
         await asyncio.wait_for(_probe_mcp(), timeout=15.0)
-        mcp_ok = len(tool_names) == 4 and call_ok
+        mcp_ok = len(tool_names) == 6 and call_ok
         _print(
             "PASS" if mcp_ok else "FAIL",
             "Live MCP Client Handshake (/gradio_api/mcp/)",

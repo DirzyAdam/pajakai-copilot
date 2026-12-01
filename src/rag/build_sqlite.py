@@ -1,4 +1,4 @@
-"""Bangun database SQLite data/pajak.db secara deterministik dari 4 berkas CSV resmi."""
+"""Bangun database SQLite data/pajak.db secara deterministik dari 5 berkas CSV resmi."""
 
 from __future__ import annotations
 
@@ -27,6 +27,16 @@ CREATE TABLE ter_rates (
 );
 
 CREATE INDEX idx_ter_rates_lookup ON ter_rates (kategori, min_bruto, max_bruto);
+
+CREATE TABLE ter_daily_rates (
+    id INTEGER PRIMARY KEY,
+    min_bruto INTEGER NOT NULL CHECK (min_bruto >= 0),
+    max_bruto INTEGER NOT NULL CHECK (max_bruto >= min_bruto),
+    tarif_persen REAL NOT NULL CHECK (tarif_persen >= 0.0 AND tarif_persen <= 100.0),
+    dasar_hukum TEXT NOT NULL
+);
+
+CREATE INDEX idx_ter_daily_lookup ON ter_daily_rates (min_bruto, max_bruto);
 
 CREATE TABLE pasal17_brackets (
     lapisan INTEGER PRIMARY KEY,
@@ -74,6 +84,7 @@ def build_sqlite_db(
 
     ptkp_rows = _read_csv_rows(csv_dir / "ptkp_reference.csv")
     ter_rows = _read_csv_rows(csv_dir / "ter_rates.csv")
+    ter_daily_rows = _read_csv_rows(csv_dir / "ter_daily_rates.csv")
     p17_rows = _read_csv_rows(csv_dir / "pasal17_brackets.csv")
     klu_rows = _read_csv_rows(csv_dir / "klu_dtp_2026.csv")
 
@@ -116,6 +127,23 @@ def build_sqlite_db(
 
         conn.executemany(
             """
+            INSERT INTO ter_daily_rates (id, min_bruto, max_bruto, tarif_persen, dasar_hukum)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            [
+                (
+                    int(r["id"]),
+                    int(r["min_bruto"]),
+                    int(r["max_bruto"]),
+                    float(r["tarif_persen"]),
+                    r["dasar_hukum"],
+                )
+                for r in ter_daily_rows
+            ],
+        )
+
+        conn.executemany(
+            """
             INSERT INTO pasal17_brackets (lapisan, min_pkp, max_pkp, tarif_persen)
             VALUES (?, ?, ?, ?)
             """,
@@ -152,7 +180,13 @@ def build_sqlite_db(
         conn.execute("VACUUM;")
 
         counts = {}
-        for table in ("ptkp_reference", "ter_rates", "pasal17_brackets", "klu_dtp_2026"):
+        for table in (
+            "ptkp_reference",
+            "ter_rates",
+            "ter_daily_rates",
+            "pasal17_brackets",
+            "klu_dtp_2026",
+        ):
             cur = conn.execute(f"SELECT COUNT(*) FROM {table};")
             counts[table] = int(cur.fetchone()[0])
     finally:

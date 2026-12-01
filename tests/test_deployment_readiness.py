@@ -193,6 +193,8 @@ class TestContainerHardeningAndMigrationConfig:
         assert sorted(fn.api_name for fn in public_fns) == [
             "cari_pasal_pph21",
             "cek_kelayakan_dtp_2026",
+            "hitung_pph21_bukan_pegawai",
+            "hitung_pph21_pegawai_tidak_tetap",
             "hitung_pph21_ter",
             "hitung_rekonsiliasi_desember",
         ]

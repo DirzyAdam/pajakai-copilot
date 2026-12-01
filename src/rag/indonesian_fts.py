@@ -141,6 +141,15 @@ TAX_SYNONYM_EXPANSIONS: dict[str, tuple[str, ...]] = {
     "thp": ("take", "home", "pay", "terima", "bersih"),
     "klu": ("klu", "klasifikasi", "lapang", "usaha", "sektor"),
     "rekonsiliasi": ("rekonsiliasi", "akhir", "desember", "pasal", "17"),
+    "freelancer": ("pegawai", "jasa", "lepas", "tenaga", "ahli", "bebas", "pasal", "16"),
+    "freelance": ("pegawai", "jasa", "lepas", "tenaga", "ahli", "bebas", "pasal", "16"),
+    "lepas": ("harian", "tarif", "efektif", "pegawai", "borong", "satuan", "450"),
+    "harian": ("harian", "tarif", "efektif", "pegawai", "borong", "450", "2500000"),
+    "borongan": ("borong", "satuan", "harian", "rata", "pegawai", "tarif", "efektif"),
+    "satuan": ("satuan", "borong", "harian", "rata", "pegawai", "tarif", "efektif"),
+    "konsultan": ("pegawai", "jasa", "imbal", "bebas", "pasal", "12", "pasal", "16"),
+    "honor": ("honorarium", "imbal", "jasa", "pegawai", "pasal", "12", "pasal", "16"),
+    "honorarium": ("honorarium", "imbal", "jasa", "pegawai", "pasal", "12", "pasal", "16"),
 }
 
 _RAW_TOKEN_RE = re.compile(r"[a-z0-9]+(?:/[a-z0-9]+)?")

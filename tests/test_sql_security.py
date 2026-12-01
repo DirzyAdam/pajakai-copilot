@@ -12,6 +12,7 @@ from src.rag.sql_engine import (
     get_pasal17_brackets,
     lookup_klu_dtp,
     lookup_ptkp,
+    lookup_ter_daily_rate,
     lookup_ter_rate,
     open_readonly_connection,
     validate_and_rewrite_sql,
@@ -19,7 +20,7 @@ from src.rag.sql_engine import (
 
 
 class TestValidQueriesAndOfficialData:
-    """Verifikasi kueri SELECT sah serta keakuratan 4 tabel regulasi di data/pajak.db."""
+    """Verifikasi kueri SELECT sah serta keakuratan 5 tabel regulasi di data/pajak.db."""
 
     def test_ptkp_reference_counts_and_categories(self) -> None:
         res = execute_safe_sql("SELECT * FROM ptkp_reference")
@@ -55,6 +56,16 @@ class TestValidQueriesAndOfficialData:
         brackets = get_pasal17_brackets()
         assert len(brackets) == 5
         assert [b["tarif_persen"] for b in brackets] == [5.0, 15.0, 25.0, 30.0, 35.0]
+
+    def test_ter_daily_rates_official_two_tiers(self) -> None:
+        res = execute_safe_sql("SELECT * FROM ter_daily_rates ORDER BY id ASC")
+        assert res["row_count"] == 2
+        assert lookup_ter_daily_rate(0)["tarif_persen"] == 0.0
+        assert lookup_ter_daily_rate(210_000)["tarif_persen"] == 0.0
+        assert lookup_ter_daily_rate(450_000)["tarif_persen"] == 0.0
+        assert lookup_ter_daily_rate(450_001)["tarif_persen"] == 0.5
+        assert lookup_ter_daily_rate(2_500_000)["tarif_persen"] == 0.5
+        assert lookup_ter_daily_rate(2_500_001) is None
 
     def test_klu_dtp_2026_official_133_codes(self) -> None:
         cnt = execute_safe_sql("SELECT COUNT(*) AS total FROM klu_dtp_2026")

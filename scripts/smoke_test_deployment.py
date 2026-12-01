@@ -31,6 +31,7 @@ async def _check_health_and_http(
         h_resp.status_code == 200
         and h_data.get("status") == "ok"
         and h_data.get("ter_rows") == 125
+        and h_data.get("ter_daily_rows") == 2
         and h_data.get("klu_rows") == 133
         and h_data.get("vector_store_ok") is True
         and int(h_data.get("vector_chunks") or 0) >= 300
@@ -70,6 +71,8 @@ async def _check_mcp_server(base_url: str) -> bool:
     expected = [
         "cari_pasal_pph21",
         "cek_kelayakan_dtp_2026",
+        "hitung_pph21_bukan_pegawai",
+        "hitung_pph21_pegawai_tidak_tetap",
         "hitung_pph21_ter",
         "hitung_rekonsiliasi_desember",
     ]

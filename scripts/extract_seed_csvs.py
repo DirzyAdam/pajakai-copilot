@@ -1,4 +1,4 @@
-"""Ekstraksi & kurasi 4 berkas CSV resmi PajakAI Copilot dari PDF regulasi di data/raw_pdfs/."""
+"""Ekstraksi & kurasi 5 berkas CSV resmi PajakAI Copilot dari PDF regulasi di data/raw_pdfs/."""
 
 from __future__ import annotations
 
@@ -37,6 +37,15 @@ PASAL17_ROWS = [
     (3, 250_000_001, 500_000_000, 25.0),
     (4, 500_000_001, 5_000_000_000, 30.0),
     (5, 5_000_000_001, OPEN_UPPER_BOUND, 35.0),
+]
+
+# ==============================================================================
+# 2b. Tarif Efektif Harian (TER Harian) Resmi Lampiran huruf D PP 58/2023 (hlm. 25)
+#     Berlaku untuk Pegawai Tidak Tetap tidak dibayar bulanan (bruto harian <= Rp 2,5 jt)
+# ==============================================================================
+TER_DAILY_ROWS = [
+    (1, 0, 450_000, 0.0, "PP 58/2023 Lampiran huruf D"),
+    (2, 450_001, 2_500_000, 0.5, "PP 58/2023 Lampiran huruf D"),
 ]
 
 # ==============================================================================
@@ -332,7 +341,7 @@ def write_csv(path: Path, header: list[str], rows: list[tuple]) -> None:
 
 
 def main() -> None:
-    """Entrypoint CLI untuk mengekstrak seluruh 4 berkas CSV regulasi ke data/seed_csv/."""
+    """Entrypoint CLI untuk mengekstrak seluruh 5 berkas CSV regulasi ke data/seed_csv/."""
     ter_rows = build_and_validate_ter_rows()
     klu_rows = extract_klu_dtp_2026_rows()
 
@@ -347,6 +356,11 @@ def main() -> None:
         ter_rows,
     )
     write_csv(
+        SEED_CSV_DIR / "ter_daily_rates.csv",
+        ["id", "min_bruto", "max_bruto", "tarif_persen", "dasar_hukum"],
+        TER_DAILY_ROWS,
+    )
+    write_csv(
         SEED_CSV_DIR / "pasal17_brackets.csv",
         ["lapisan", "min_pkp", "max_pkp", "tarif_persen"],
         PASAL17_ROWS,
@@ -357,9 +371,10 @@ def main() -> None:
         klu_rows,
     )
 
-    print("Berhasil menghasilkan 4 berkas CSV resmi di data/seed_csv/:")
+    print("Berhasil menghasilkan 5 berkas CSV resmi di data/seed_csv/:")
     print(f"  - ptkp_reference.csv   : {len(PTKP_ROWS)} baris")
     print(f"  - ter_rates.csv        : {len(ter_rows)} baris (A=44, B=40, C=41)")
+    print(f"  - ter_daily_rates.csv  : {len(TER_DAILY_ROWS)} baris (Lampiran huruf D PP 58/2023)")
     print(f"  - pasal17_brackets.csv : {len(PASAL17_ROWS)} baris")
     print(f"  - klu_dtp_2026.csv     : {len(klu_rows)} baris (5 sektor PMK 105/2025)")
 

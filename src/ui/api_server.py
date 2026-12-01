@@ -207,6 +207,7 @@ class HealthResponse(BaseModel):
     app_env: str
     sqlite_ok: bool
     ter_rows: int
+    ter_daily_rows: int = 2
     klu_rows: int
     vector_store_backend: str = "local"
     vector_store_ok: bool = True
@@ -292,8 +293,9 @@ def create_app(
         title="PajakAI Copilot API",
         version="1.0.0",
         description=(
-            "REST & SSE API untuk simulasi dan verifikasi PPh 21 Pegawai Tetap Indonesia "
-            "(PP 58/2023, PMK 168/2023, & Insentif DTP 2026 PMK 105/2025) berbasis LangGraph."
+            "REST & SSE API untuk simulasi dan verifikasi PPh 21 Orang Pribadi Indonesia "
+            "(Pegawai Tetap, Pegawai Tidak Tetap / Pekerja Lepas, & Bukan Pegawai / Freelancer "
+            "— PP 58/2023, PMK 168/2023, & Insentif DTP 2026 PMK 105/2025) berbasis LangGraph."
         ),
         lifespan=_lifespan,
     )
@@ -351,13 +353,16 @@ def create_app(
 
         sqlite_ok = False
         ter_rows = 0
+        ter_daily_rows = 0
         klu_rows = 0
         try:
             r_ter = execute_safe_sql("SELECT COUNT(*) AS cnt FROM ter_rates")
+            r_td = execute_safe_sql("SELECT COUNT(*) AS cnt FROM ter_daily_rates")
             r_klu = execute_safe_sql("SELECT COUNT(*) AS cnt FROM klu_dtp_2026")
             ter_rows = int(r_ter["rows"][0]["cnt"])
+            ter_daily_rows = int(r_td["rows"][0]["cnt"])
             klu_rows = int(r_klu["rows"][0]["cnt"])
-            sqlite_ok = ter_rows == 125 and klu_rows == 133
+            sqlite_ok = ter_rows == 125 and ter_daily_rows == 2 and klu_rows == 133
         except Exception:
             sqlite_ok = False
 
@@ -416,6 +421,7 @@ def create_app(
             app_env=settings.app_env,
             sqlite_ok=sqlite_ok,
             ter_rows=ter_rows,
+            ter_daily_rows=ter_daily_rows,
             klu_rows=klu_rows,
             vector_store_backend=vs_backend,
             vector_store_ok=vector_store_ok,

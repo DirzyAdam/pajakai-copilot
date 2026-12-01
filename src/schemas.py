@@ -28,6 +28,23 @@ IntentType = Literal[
 
 MasaPajakType = Literal["jan_nov", "desember"]
 ReconciliationStatus = Literal["kurang_bayar", "nihil", "lebih_bayar"]
+SubjekPajakType = Literal[
+    "pegawai_tetap",
+    "pegawai_tidak_tetap",
+    "bukan_pegawai",
+    "ambiguous_lepas_freelancer",
+]
+SkemaPembayaranType = Literal[
+    "bulanan",
+    "harian",
+    "mingguan_satuan_borongan",
+    "per_proyek_jasa",
+]
+DailyTaxSchemeType = Literal[
+    "ter_harian_0",
+    "ter_harian_0_5",
+    "pasal17_50_persen_harian",
+]
 
 
 class TaxUserInput(BaseModel):
@@ -52,13 +69,49 @@ class TaxUserInput(BaseModel):
 class ExtractedTaxParams(BaseModel):
     """Parameter pajak yang diekstrak dari percakapan pengguna oleh router_node."""
 
+    subjek_pajak: SubjekPajakType = Field(
+        default="pegawai_tetap",
+        description=(
+            "Subjek pajak PPh 21: 'pegawai_tetap', 'pegawai_tidak_tetap' (pekerja harian/"
+            "mingguan/satuan/borongan/tidak tetap), 'bukan_pegawai' (freelancer/tenaga ahli/"
+            "imbalan jasa bebas), atau 'ambiguous_lepas_freelancer' bila istilah campuran."
+        ),
+    )
+    skema_pembayaran: SkemaPembayaranType = Field(
+        default="bulanan",
+        description=(
+            "Skema pembayaran penghasilan: 'bulanan', 'harian' (nominal per hari), "
+            "'mingguan_satuan_borongan' (upah beberapa hari/borongan), atau 'per_proyek_jasa'."
+        ),
+    )
     gaji_bruto: float | None = Field(
         default=None,
-        description="Gaji bruto bulanan (dalam IDR atau mata uang asing sesuai currency_code).",
+        description=(
+            "Penghasilan bruto utama: gaji bulanan (Pegawai Tetap / Tidak Tetap bulanan), "
+            "upah harian atau total borongan (Pegawai Tidak Tetap), atau imbalan jasa bruto "
+            "(Bukan Pegawai) dalam IDR atau valuta asing sesuai currency_code."
+        ),
     )
     tunjangan_atau_thr: float = Field(
         default=0.0,
         description="Tambahan penghasilan bruto tidak teratur pada bulan berjalan (THR/bonus).",
+    )
+    jumlah_hari_kerja: int | None = Field(
+        default=None,
+        description=(
+            "Jumlah hari kerja untuk Pegawai Tidak Tetap (mis. 5 hari borongan atau 20 hari kerja)."
+        ),
+    )
+    biaya_pengurang_jasa: int = Field(
+        default=0,
+        description=(
+            "Biaya tenaga kerja/material/pihak ketiga yang dipisahkan dalam kontrak & faktur "
+            "untuk jasa non-katering Bukan Pegawai (PMK 168/2023 Pasal 12 ayat (4) huruf b)."
+        ),
+    )
+    is_jasa_katering: bool = Field(
+        default=False,
+        description="True khusus jika Bukan Pegawai memberikan jasa katering (bruto penuh).",
     )
     status_ptkp: str | None = Field(
         default=None,
@@ -233,10 +286,57 @@ class DecemberReconciliationResult(BaseModel):
     dasar_hukum: str = "PMK 168/2023 Pasal 10, Pasal 15, Pasal 21 & Pasal 17 UU HPP"
 
 
+class NonPermanentDailyResult(BaseModel):
+    """Hasil deterministik PPh 21 Pegawai Tidak Tetap tidak dibayar bulanan (TER Harian)."""
+
+    calc_type: Literal["ter_daily"] = "ter_daily"
+    subjek_pajak: Literal["pegawai_tidak_tetap"] = "pegawai_tidak_tetap"
+    skema_pembayaran: Literal["harian", "mingguan_satuan_borongan"]
+    total_bruto: int
+    jumlah_hari_kerja: int
+    rata_rata_bruto_harian: int
+    skema_tarif: DailyTaxSchemeType
+    tarif_ter_harian_persen: float | None = None
+    dpp_harian: int | None = None
+    breakdown_lapisan: list[Pasal17BracketBreakdown] = Field(default_factory=list)
+    pph21_per_hari: int
+    pph21_total: int
+    take_home_pay_per_hari: int
+    take_home_pay_total: int
+    catatan_kepatuhan: str
+    dasar_hukum: str = (
+        "PP 58/2023 Pasal 2 & Lampiran huruf D; "
+        "PMK 168/2023 Pasal 12 ayat (2) & Pasal 16 ayat (2)"
+    )
+
+
+class NonEmployeeResult(BaseModel):
+    """Hasil deterministik PPh 21 Bukan Pegawai / Freelancer / Tenaga Ahli (PMK 168/2023)."""
+
+    calc_type: Literal["bukan_pegawai"] = "bukan_pegawai"
+    subjek_pajak: Literal["bukan_pegawai"] = "bukan_pegawai"
+    penghasilan_bruto: int
+    biaya_pengurang_jasa: int = 0
+    is_jasa_katering: bool = False
+    bruto_dasar: int
+    dpp_50_persen: int
+    breakdown_lapisan: list[Pasal17BracketBreakdown]
+    pph21_terutang: int
+    tarif_efektif_persen: float
+    take_home_pay_estimasi: int
+    catatan_kepatuhan: str
+    dasar_hukum: str = (
+        "PMK 168/2023 Pasal 12 ayat (3)-(4), Pasal 16 ayat (3), & Pasal 17 ayat (1) huruf a UU HPP"
+    )
+
+
 class DTPEligibilityResult(BaseModel):
     """Hasil deterministik evaluasi kelayakan insentif PPh 21 DTP 2026 (PMK 105/2025)."""
 
     calc_type: Literal["dtp_2026"] = "dtp_2026"
+    subjek_pajak: Literal["pegawai_tetap", "pegawai_tidak_tetap", "bukan_pegawai"] = "pegawai_tetap"
+    skema_pembayaran: SkemaPembayaranType = "bulanan"
+    jumlah_hari_kerja: int = 1
     kode_klu: str
     klu_ditemukan: bool
     nama_sektor: str | None
@@ -244,13 +344,16 @@ class DTPEligibilityResult(BaseModel):
     bruto_tetap_teratur: int
     penghasilan_tidak_teratur: int
     batas_maksimal_bruto_dtp: int = 10_000_000
-    status_ptkp: str
+    status_ptkp: str | None = None
     is_klu_eligible: bool
     is_salary_eligible: bool
     is_eligible_dtp: bool
     alasan: str
-    simulasi_ter: TERMonthlyResult
+    simulasi_ter: TERMonthlyResult | None = None
+    simulasi_ter_harian: NonPermanentDailyResult | None = None
+    simulasi_bukan_pegawai: NonEmployeeResult | None = None
     pph21_ditanggung_pemerintah: int
+    pph21_ditanggung_pemerintah_per_hari: int | None = None
     pph21_dipotong_pegawai: int
     take_home_pay_bersih: int
     dasar_hukum: str = "PMK 105/2025 Pasal 2, Pasal 3, Pasal 4, Pasal 5 & Lampiran huruf A"
