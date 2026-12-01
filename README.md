@@ -13,9 +13,9 @@
 
 [**🚀 Live Demo (Cloud Run)**](https://pajakai-copilot-708194695936.asia-east1.run.app) · [**📄 Swagger API Docs (`/docs`)**](https://pajakai-copilot-708194695936.asia-east1.run.app/docs) · [**🎬 Video Walkthrough (2 Menit)**](#demo-visual--inspeksi-trace-langsmith) · [**🔍 LangSmith Public Traces**](#evaluasi-kuantitatif-3-lapis-langsmith) · [**📐 Architecture Decisions**](DECISIONS.md)
 
-| Akurasi Nominal (`45 Kasus`) | Routing & Keamanan SQL/Prompt | Persistensi Multi-Turn | Rata-rata Biaya / Turn | Automated Test Gate | Biaya Hosting Cloud |
+| Akurasi Nominal (`55 Kasus`) | Groundedness & Routing/Safety | Persistensi Multi-Turn | Rata-rata Biaya / Turn | Automated Test Gate | Biaya Hosting Cloud |
 | :---: | :---: | :---: | :---: | :---: | :---: |
-| **100,00%** *(vs 57,14% Naive RAG)* | **100,00%** | **5/5 PASS** *(Neon Postgres)* | **\$0,00093** | **158 Tests** *(\$0 CI)* | **\$0/bulan** *(Cloud Run + Neon)* |
+| **100,00%** *(vs 57,14% Naive RAG)* | **100,00%** | **5/5 PASS** *(Neon Postgres)* | **\$0,00096** | **158 Tests** *(\$0 CI)* | **\$0/bulan** *(Cloud Run + Neon)* |
 
 > **Disclaimer:** PajakAI Copilot bersifat edukatif untuk simulasi dan verifikasi referensi regulasi publik, bukan nasihat hukum atau pajak resmi yang mengikat. Dilarang memasukkan NIK, NPWP, nama lengkap, atau data pribadi asli.
 
@@ -106,16 +106,16 @@ flowchart LR
 
 ## Evaluasi Kuantitatif 3 Lapis (LangSmith)
 
-Seluruh perubahan arsitektur divalidasi secara kuantitatif pada dataset **`pajakai-golden-v1`** (**45 kasus uji** mencakup *happy path*, *edge case*, *out-of-scope*, dan *adversarial security*, ditambah **5 skenario *Multi-Turn*** menggunakan `openevals.simulators`):
+Seluruh perubahan arsitektur divalidasi secara kuantitatif pada dataset **`pajakai-golden-v1`** (**55 kasus uji** mencakup Pegawai Tetap, Pegawai Tidak Tetap / Pekerja Lepas, Bukan Pegawai / Freelancer, *edge case*, *out-of-scope*, dan *adversarial security*, ditambah **5 skenario *Multi-Turn*** menggunakan `openevals.simulators`):
 
 | Eksperimen | Akurasi Nominal | Groundedness | Helpfulness | Routing / Trajectory | Citation Presence | SQL Safety | Security Safety | Latensi $p_{95}$ | Biaya / Turn |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| `baseline-naive-rag` | 57,14% | 98,22% | 85,78% | 35,56% | 83,33% | 100,00% | 85,71% | 11,86s | \$0,00057 |
-| `v1-hybrid-code-delegation` | 100,00% | 100,00% | 99,67% | 100,00% | 100,00% | 100,00% | 100,00% | 19,86s | \$0,00074 |
-| **`v2-full-langgraph-reflection`** | **100,00%** | **96,14%** | **97,49%** | **100,00%** | **100,00%** | **100,00%** | **100,00%** | **30,91s** | **\$0,00093** |
+| `baseline-naive-rag` *(45 kasus)* | 57,14% | 98,22% | 85,78% | 35,56% | 83,33% | 100,00% | 85,71% | 11,86s | \$0,00057 |
+| `v1-hybrid-code-delegation` *(45 kasus)* | 100,00% | 100,00% | 99,67% | 100,00% | 100,00% | 100,00% | 100,00% | 19,86s | \$0,00074 |
+| **`v2-full-langgraph-reflection` *(55 kasus)*** | **100,00%** | **100,00%** | **99,00%** | **100,00%** | **100,00%** | **100,00%** | **100,00%** | **37,47s** | **\$0,00096** |
 
 - **Simulasi Multi-Turn (`openevals.simulators` + checkpointer):** **`5/5 PASS (100%)`** (`mt-01` s.d. `mt-05`).
-- **CI/CD Quality Gate ([.github/workflows/eval_ci.yml](.github/workflows/eval_ci.yml)):** Job 1 (`ruff` + **158 tes otomatis**, \$0 LLM) & Job 2 (LangSmith 13 kasus kritis) berjalan otomatis pada *Pull Request* ke `main`.
+- **CI/CD Quality Gate ([.github/workflows/eval_ci.yml](.github/workflows/eval_ci.yml)):** Job 1 (`ruff` + **158 tes otomatis**, \$0 LLM) & Job 2 (LangSmith 16 kasus kritis) berjalan otomatis pada *Pull Request* ke `main`.
 
 ### Inspeksi *Public Trace* LangSmith (Kasus Sintetis — Tanpa Login)
 
@@ -203,7 +203,7 @@ uv run python scripts/verify_system.py --check-live
 # Smoke test produksi terhadap server lokal atau Cloud Run live
 uv run python scripts/smoke_test_deployment.py --base-url https://pajakai-copilot-708194695936.asia-east1.run.app --expect-postgres --mode full
 
-# Evaluasi CI Gate LangSmith (13 kasus kritis) atau eksperimen 45 kasus penuh
+# Evaluasi CI Gate LangSmith (16 kasus kritis) atau eksperimen 55 kasus penuh
 uv run pytest tests/test_agent_evals.py -m langsmith -v -s
 uv run python evals/run_experiment.py --experiment all --subset full --multiturn
 ```
@@ -232,7 +232,7 @@ pajakai-copilot/
 │   ├── tools/                      # calculators.py (Decimal) & fx_api.py (Frankfurter v1)
 │   ├── graph/                      # state.py, nodes.py, workflow.py, observability.py (PII redaction)
 │   └── ui/                         # api_server.py, gradio_app.py, theme.py, chat_history.py, mcp_tools.py, rate_limiter.py
-├── evals/                          # golden_dataset.json (45 kasus), seed_langsmith.py, evaluators.py, run_experiment.py
+├── evals/                          # golden_dataset.json (55 kasus), seed_langsmith.py, evaluators.py, run_experiment.py
 ├── tests/                          # conftest, calculators, sql_security, fx_api, graph_workflow, pgvector_hybrid, ui_and_security, deployment_readiness, system_integrity, agent_evals
 ├── scripts/                        # extract_seed_csvs.py, migrate_postgres.py, verify_system.py, & smoke_test_deployment.py
 ├── Dockerfile                      # Multi-stage non-root zero-pickle container (uv -> python:3.12-slim)

@@ -163,7 +163,7 @@ def _enforce_router_guardrails(decision: RouterDecision, latest_user_msg: str) -
     invalid = list(decision.invalid_inputs)
 
     if params is not None:
-        # Guardrail Opsi 1B: deteksi deterministik istilah campuran 'pegawai lepas/freelancer'
+        # Guardrail anti-asumsi: deteksi deterministik istilah campuran 'pegawai lepas/freelancer'
         if (
             decision.intent in ("tax_calculation", "dtp_eligibility", "clarification_needed")
             and _AMBIGUOUS_LEPAS_FREELANCE_RE.search(latest_user_msg)
@@ -263,7 +263,7 @@ def _enforce_router_guardrails(decision: RouterDecision, latest_user_msg: str) -
             }
         )
 
-    # Guardrail Opsi 1B: wajib klarifikasi status subjek bila istilah campuran/ambigu
+    # Guardrail anti-asumsi: wajib klarifikasi status subjek bila istilah campuran/ambigu
     if (
         params is not None
         and params.subjek_pajak == "ambiguous_lepas_freelancer"

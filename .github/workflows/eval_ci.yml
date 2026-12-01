@@ -37,7 +37,7 @@ jobs:
         run: uv run python scripts/verify_system.py
 
   langsmith-eval-gate:
-    name: "Job 2: LangSmith Evaluation Quality Gate (13 Critical Cases)"
+    name: "Job 2: LangSmith Evaluation Quality Gate (16 Critical Cases)"
     needs: unit-and-security-tests
     if: ${{ github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: ubuntu-latest

@@ -63,7 +63,7 @@ def load_and_validate_golden_dataset(path: Path = GOLDEN_FILE) -> list[dict[str,
 
 
 def seed_langsmith_dataset(*, dry_run: bool = False) -> dict[str, Any]:
-    """Unggah atau sinkronkan 45 kasus uji secara idempoten ke LangSmith (pajakai-golden-v1)."""
+    """Unggah atau sinkronkan 55 kasus uji secara idempoten ke LangSmith (pajakai-golden-v1)."""
     cases = load_and_validate_golden_dataset()
     ci_count = sum(1 for c in cases if c.get("metadata", {}).get("ci_subset"))
 

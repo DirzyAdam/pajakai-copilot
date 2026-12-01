@@ -278,7 +278,7 @@ class TestBYOKZeroLeakGuarantee:
 
 
 class TestMCPToolsAndQuickCalculators:
-    """Pengujian 4 public MCP tools, Kalkulator Cepat, Slip Pajak, Riwayat Chat, & KaTeX."""
+    """Pengujian 6 public MCP tools, Kalkulator Cepat, Slip Pajak, Riwayat Chat, & KaTeX."""
 
     def test_four_mcp_tools_accuracy_and_validation_errors(self) -> None:
         ter = hitung_pph21_ter(10_000_000, "TK/0")

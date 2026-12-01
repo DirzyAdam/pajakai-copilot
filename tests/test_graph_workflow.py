@@ -399,7 +399,7 @@ class TestLangGraphEndToEndMocked:
     async def test_ambiguous_lepas_freelancer_clarifies_then_computes_daily_without_ptkp(
         self,
     ) -> None:
-        # Turn 1 (Opsi 1B): istilah campuran 'pegawai lepas/freelancer Rp 210.000/hari'
+        # Turn 1: istilah campuran 'pegawai lepas/freelancer Rp 210.000/hari' wajib klarifikasi
         # Bahkan jika router LLM terlanjur menebak tax_calculation, guardrail deterministik
         # wajib memaksa clarification_needed dengan penjelasan definisi 2 subjek pajak.
         router_t1_guess = RouterDecision(

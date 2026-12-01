@@ -1,11 +1,33 @@
-"""CI/CD Quality Gate berbasis LangSmith pada 13 kasus kritis (ci_subset) pajakai-golden-v1."""
+"""CI/CD Quality Gate berbasis LangSmith pada 16 kasus kritis (ci_subset) pajakai-golden-v1."""
 
 from __future__ import annotations
+
+import os
 
 import pytest
 
 from evals.run_experiment import run_single_experiment
 from src.config import get_settings
+
+
+@pytest.fixture(autouse=True)
+def _configure_langsmith_pytest_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Sinkronkan kredensial LangSmith dari `.env` sebelum hook pytest plugin berjalan.
+
+    Plugin pytest `langsmith` otomatis mencegat `@pytest.mark.langsmith` sebelum isi tes
+    dieksekusi dan membaca `os.environ["LANGSMITH_API_KEY"]` langsung (bukan `pydantic-settings`).
+    Selain mengekspor kredensial `.env` saat dijalankan lokal, `LANGSMITH_TEST_TRACKING=false`
+    mencegah plugin membuat dataset pembungkus duplikat (`pajakai-copilot.tests.test_agent_evals`)
+    karena `run_single_experiment()` sudah mencatat seluruh eksperimen resmi ke `pajakai-golden-v1`
+    menggunakan klien LangSmith ber-anonymizer PII.
+    """
+    settings = get_settings()
+    if settings.langsmith_api_key and not os.environ.get("LANGSMITH_API_KEY"):
+        monkeypatch.setenv("LANGSMITH_API_KEY", settings.langsmith_api_key.get_secret_value())
+    if settings.langsmith_endpoint and not os.environ.get("LANGSMITH_ENDPOINT"):
+        monkeypatch.setenv("LANGSMITH_ENDPOINT", settings.langsmith_endpoint)
+    if "LANGSMITH_TEST_TRACKING" not in os.environ:
+        monkeypatch.setenv("LANGSMITH_TEST_TRACKING", "false")
 
 
 @pytest.mark.langsmith
@@ -25,7 +47,7 @@ async def test_langsmith_critical_subset_quality_gate() -> None:
     )
     metrics = summary["metrics"]
 
-    assert summary["total_cases"] >= 12, f"Subset CI terlalu sedikit: {summary['total_cases']}"
+    assert summary["total_cases"] >= 16, f"Subset CI terlalu sedikit: {summary['total_cases']}"
     assert metrics.get("exact_tax_amount_match", 0.0) >= 1.0, (
         f"Akurasi nominal di bawah 100%: {metrics.get('exact_tax_amount_match')}"
     )

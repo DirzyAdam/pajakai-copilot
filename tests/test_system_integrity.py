@@ -129,7 +129,7 @@ class TestKnowledgeBaseAndEvalArtifacts:
 
         v2 = exps["v2"]
         metrics = v2["metrics"]
-        assert v2["total_cases"] == 45
+        assert v2["total_cases"] == 55
         assert v2["subset"] == "full"
         assert metrics["exact_tax_amount_match"] >= 1.0
         assert metrics["groundedness"] >= 0.90
