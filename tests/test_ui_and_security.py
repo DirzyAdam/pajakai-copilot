@@ -316,6 +316,34 @@ class TestMCPToolsAndQuickCalculators:
         assert cari_pasal_pph21("ab")["status"] == "validation_error"
         assert cari_pasal_pph21("tarif", regulasi="UU 99/2099")["status"] == "validation_error"
 
+        # Pengujian parameter kalender opsional pada 2 MCP tools (tetap 6 Public MCP Tools)
+        bp_cal = hitung_pph21_bukan_pegawai(
+            210_000,
+            is_tarif_per_hari=True,
+            periode_bulan=11,
+            periode_tahun=2026,
+            hari_kerja_per_minggu=5,
+        )
+        assert bp_cal["status"] == "ok"
+        assert bp_cal["jumlah_hari_kerja"] == 21
+        assert bp_cal["penghasilan_bruto"] == 4_410_000
+        assert bp_cal["pph21_terutang"] == 110_250
+        assert bp_cal["take_home_pay_estimasi"] == 4_299_750
+        assert bp_cal["periode_kalender"]["hari_kerja_efektif"] == 21
+        assert bp_cal["catatan_klasifikasi_subjek"] is not None
+
+        np_cal = hitung_pph21_pegawai_tidak_tetap(
+            500_000,
+            is_upah_per_hari=True,
+            periode_bulan=5,
+            periode_tahun=2026,
+            hari_kerja_per_minggu=5,
+            potong_libur_nasional=True,
+        )
+        assert np_cal["status"] == "ok"
+        assert np_cal["jumlah_hari_kerja"] == 18
+        assert np_cal["pph21_total"] == 45_000
+
     def test_gradio_quick_calculator_wrappers_and_public_api_visibility(self) -> None:
         md_ter, j_ter = _run_quick_ter(6_000_000, 0, "TK/0")
         assert "Rp 45.000" in md_ter and j_ter["pph21_bulanan"] == 45_000
@@ -527,6 +555,21 @@ class TestMCPToolsAndQuickCalculators:
         bp_handoff = _build_flex_handoff_prompt("bukan_pegawai", 7_000_000, 1, 0, False)
         assert "Bukan Pegawai" in bp_handoff
         assert "borongan" in _build_flex_handoff_prompt("borongan", 15_000_000, 5, 0, False)
+
+        # Sub-Tab 4 mode Kalender Bulan (Freelancer 210 rb/hr, 5 hr/mgg, November 2026)
+        ro_cal, slip_cal, json_cal, *_ = _run_quick_flex_panel(
+            "bukan_pegawai", 210_000, 1, 0, False, True, 11, 2026, 5, False
+        )
+        assert "21 hari kerja" in ro_cal
+        assert "Rp 4.410.000" in ro_cal
+        assert "Rp 110.250" in slip_cal
+        assert "Catatan Klasifikasi Subjek" in slip_cal
+        assert json_cal["jumlah_hari_kerja"] == 21
+        assert json_cal["pph21_terutang"] == 110_250
+        cal_handoff = _build_flex_handoff_prompt(
+            "bukan_pegawai", 210_000, 1, 0, False, True, 11, 2026, 5, False
+        )
+        assert "November 2026" in cal_handoff and "5 hari kerja" in cal_handoff
 
     def test_markdown_and_latex_math_formatting_preserves_currency_and_code(self) -> None:
         # 1. Konfigurasi delimiter KaTeX hanya memakai delimiter non-ambigu (tanpa '$' tunggal)

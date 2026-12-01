@@ -1,4 +1,4 @@
-"""CI/CD Quality Gate berbasis LangSmith pada 16 kasus kritis (ci_subset) pajakai-golden-v1."""
+"""CI/CD Quality Gate berbasis LangSmith pada 17 kasus kritis (ci_subset) pajakai-golden-v1."""
 
 from __future__ import annotations
 
@@ -47,7 +47,7 @@ async def test_langsmith_critical_subset_quality_gate() -> None:
     )
     metrics = summary["metrics"]
 
-    assert summary["total_cases"] >= 16, f"Subset CI terlalu sedikit: {summary['total_cases']}"
+    assert summary["total_cases"] >= 17, f"Subset CI terlalu sedikit: {summary['total_cases']}"
     assert metrics.get("exact_tax_amount_match", 0.0) >= 1.0, (
         f"Akurasi nominal di bawah 100%: {metrics.get('exact_tax_amount_match')}"
     )

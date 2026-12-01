@@ -377,6 +377,7 @@ def verify_knowledge_base(*, check_live: bool = False) -> bool:
         calculate_pph21_pegawai_tidak_tetap_harian,
         evaluate_dtp_2026_eligibility,
     )
+    from src.tools.calendar_utils import resolve_working_days_in_month
 
     cases = load_and_validate_golden_dataset()
     brackets = get_pasal17_brackets()
@@ -398,19 +399,44 @@ def verify_knowledge_base(*, check_live: bool = False) -> bool:
             ):
                 mismatches.append(c["id"])
         elif calc_type == "ter_daily":
+            cal_d = (
+                resolve_working_days_in_month(
+                    meta["periode_tahun"],
+                    meta["periode_bulan"],
+                    hari_kerja_per_minggu=meta.get("hari_kerja_per_minggu", 5),
+                    jumlah_hari_tidak_masuk=meta.get("jumlah_hari_tidak_masuk", 0),
+                    potong_libur_nasional=meta.get("potong_libur_nasional", False),
+                )
+                if meta.get("periode_bulan")
+                else None
+            )
             res_d = calculate_pph21_pegawai_tidak_tetap_harian(
                 meta["penghasilan_bruto"],
                 jumlah_hari_kerja=meta.get("jumlah_hari_kerja", 1),
                 is_upah_per_hari=meta.get("is_upah_per_hari", True),
+                periode_kalender=cal_d,
             )
             verified_numeric += 1
             if res_d.pph21_total != ref["expected_pph21"]:
                 mismatches.append(c["id"])
         elif calc_type == "bukan_pegawai":
+            cal_bp = (
+                resolve_working_days_in_month(
+                    meta["periode_tahun"],
+                    meta["periode_bulan"],
+                    hari_kerja_per_minggu=meta.get("hari_kerja_per_minggu", 5),
+                    jumlah_hari_tidak_masuk=meta.get("jumlah_hari_tidak_masuk", 0),
+                    potong_libur_nasional=meta.get("potong_libur_nasional", False),
+                )
+                if meta.get("periode_bulan")
+                else None
+            )
             res_bp = calculate_pph21_bukan_pegawai(
                 meta["penghasilan_bruto"],
                 biaya_pengurang_jasa=meta.get("biaya_pengurang_jasa", 0),
                 is_jasa_katering=meta.get("is_jasa_katering", False),
+                is_tarif_per_hari=meta.get("is_tarif_per_hari", cal_bp is not None),
+                periode_kalender=cal_bp,
             )
             verified_numeric += 1
             if res_bp.pph21_terutang != ref["expected_pph21"]:

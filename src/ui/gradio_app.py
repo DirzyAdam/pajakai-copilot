@@ -123,13 +123,35 @@ FLEX_MODE_CHOICES: list[tuple[str, str]] = [
     ("Bukan Pegawai — Freelancer / Tenaga Ahli / Imbalan Jasa", "bukan_pegawai"),
 ]
 
-# Preset Sub-Tab 4: (label, mode, nominal, jumlah_hari, biaya_pengurang, katering)
-FLEX_PRESETS: tuple[tuple[str, str, int, int, int, bool], ...] = (
-    ("Harian Rp 210 rb", "harian", 210_000, 1, 0, False),
-    ("Harian Rp 500 rb", "harian", 500_000, 1, 0, False),
-    ("Borongan Rp 15 Jt (5 hr)", "borongan", 15_000_000, 5, 0, False),
-    ("Freelancer Rp 7 Jt", "bukan_pegawai", 7_000_000, 1, 0, False),
+# Preset Sub-Tab 4: (lbl, mode, nominal, hari, biaya, katering, pakai_cal, bln, thn, hr_mgg)
+FLEX_PRESETS: tuple[tuple[str, str, int, int, int, bool, bool, int, int, int], ...] = (
+    ("Harian Rp 210 rb", "harian", 210_000, 1, 0, False, False, 11, 2026, 5),
+    ("Harian Rp 500 rb", "harian", 500_000, 1, 0, False, False, 11, 2026, 5),
+    ("Borongan Rp 15 Jt (5 hr)", "borongan", 15_000_000, 5, 0, False, False, 11, 2026, 5),
+    ("Freelancer Rp 7 Jt", "bukan_pegawai", 7_000_000, 1, 0, False, False, 11, 2026, 5),
+    ("Freelancer Nov 2026 (210 rb/hr)", "bukan_pegawai", 210_000, 21, 0, False, True, 11, 2026, 5),
 )
+
+CALENDAR_MONTH_CHOICES: list[tuple[str, int]] = [
+    ("Januari (1)", 1),
+    ("Februari (2)", 2),
+    ("Maret (3)", 3),
+    ("April (4)", 4),
+    ("Mei (5)", 5),
+    ("Juni (6)", 6),
+    ("Juli (7)", 7),
+    ("Agustus (8)", 8),
+    ("September (9)", 9),
+    ("Oktober (10)", 10),
+    ("November (11)", 11),
+    ("Desember (12)", 12),
+]
+
+WORKDAYS_PER_WEEK_CHOICES: list[tuple[str, int]] = [
+    ("5 Hari/Minggu (Sen–Jum)", 5),
+    ("6 Hari/Minggu (Sen–Sab)", 6),
+    ("7 Hari/Minggu (Penuh)", 7),
+]
 
 
 logger = logging.getLogger(__name__)
@@ -212,6 +234,16 @@ def _build_reasoning_summary(
         formatted_sql = "\n".join(f"- `{q}`" for q in sql_queries)
         blocks.append(f"**Kueri SQLite Tervalidasi (`sqlglot`):**\n{formatted_sql}")
     if isinstance(calc_res, dict) and calc_res.get("calc_type"):
+        cal_info = calc_res.get("periode_kalender")
+        if isinstance(cal_info, dict) and cal_info.get("hari_kerja_efektif") is not None:
+            rincian_wk = cal_info.get("rincian_akhir_pekan") or {}
+            wk_str = ", ".join(f"{v} {k}" for k, v in rincian_wk.items()) or "tanpa akhir pekan"
+            blocks.append(
+                "**Kalender Hari Kerja (`Python calendar`):** "
+                f"{cal_info.get('nama_bulan')} {cal_info.get('tahun')} "
+                f"({cal_info.get('hari_kerja_per_minggu')} hr/mgg · {wk_str}) → "
+                f"**{cal_info.get('hari_kerja_efektif')} hari kerja efektif**"
+            )
         ctype = calc_res["calc_type"]
         if ctype == "ter_monthly":
             blocks.append(
@@ -228,9 +260,18 @@ def _build_reasoning_summary(
                 f"(Total **{format_idr(calc_res['pph21_total'])}**)"
             )
         elif ctype == "bukan_pegawai":
+            daily_detail = (
+                f"{calc_res['jumlah_hari_kerja']} hr × "
+                f"{format_idr(calc_res['tarif_per_hari'])}/hr = "
+                f"{format_idr(calc_res['penghasilan_bruto'])}, "
+                if calc_res.get("tarif_per_hari") is not None
+                and calc_res.get("jumlah_hari_kerja") is not None
+                else ""
+            )
             blocks.append(
                 "**Output Kalkulator Python (`Decimal`):** "
-                f"Bukan Pegawai / Freelancer (DPP 50% = {format_idr(calc_res['dpp_50_persen'])}) "
+                f"Bukan Pegawai / Freelancer ({daily_detail}"
+                f"DPP 50% = {format_idr(calc_res['dpp_50_persen'])}) "
                 f"→ PPh 21 = **{format_idr(calc_res['pph21_terutang'])}** "
                 f"(efektif `{calc_res['tarif_efektif_persen']}%`)"
             )
@@ -533,12 +574,27 @@ def _format_flex_readout(
     bruto: float,
     jumlah_hari: int,
     biaya_pengurang: float,
+    *,
+    cal_info: dict[str, Any] | None = None,
 ) -> str:
     """Bangun pita ringkasan HTML untuk Sub-Tab 4 (Pegawai Tidak Tetap & Bukan Pegawai)."""
     bruto_v = float(bruto or 0)
-    hari_v = max(1, int(jumlah_hari or 1))
+    hari_v = int(cal_info["hari_kerja_efektif"]) if cal_info else max(1, int(jumlah_hari or 1))
+    cal_tag = (
+        f" · Kalender {html.escape(str(cal_info['nama_bulan']))} {int(cal_info['tahun'])}: "
+        f"<strong>{hari_v} hari kerja</strong>"
+        if cal_info
+        else ""
+    )
     if mode == "bukan_pegawai":
         biaya_v = float(biaya_pengurang or 0)
+        if cal_info:
+            return (
+                "<div class='pajakai-readout'>"
+                f"<span>Tarif Harian: <strong>{format_idr(bruto_v)}/hr</strong>{cal_tag}</span>"
+                f"<span>Total Bruto: <strong>{format_idr(bruto_v * hari_v)}</strong></span>"
+                "</div>"
+            )
         return (
             "<div class='pajakai-readout'>"
             f"<span>Imbalan Bruto: <strong>{format_idr(bruto_v)}</strong> · "
@@ -547,7 +603,7 @@ def _format_flex_readout(
             "</div>"
         )
     if mode == "borongan":
-        avg_v = bruto_v / hari_v
+        avg_v = bruto_v / max(1, hari_v)
         return (
             "<div class='pajakai-readout'>"
             f"<span>Total Borongan: <strong>{format_idr(bruto_v)}</strong> ({hari_v} hari)</span>"
@@ -556,7 +612,8 @@ def _format_flex_readout(
         )
     return (
         "<div class='pajakai-readout'>"
-        f"<span>Upah Harian: <strong>{format_idr(bruto_v)}/hari</strong> ({hari_v} hari)</span>"
+        f"<span>Upah Harian: <strong>{format_idr(bruto_v)}/hari</strong> ({hari_v} hari)"
+        f"{cal_tag}</span>"
         f"<span>Total Bruto: <strong>{format_idr(bruto_v * hari_v)}</strong></span>"
         "</div>"
     )
@@ -568,15 +625,31 @@ def _run_quick_flex_panel(
     jumlah_hari: int,
     biaya_pengurang: float,
     is_katering: bool,
-) -> tuple[str, str, dict[str, Any], Any, Any, Any]:
+    use_calendar: bool = False,
+    bulan: int = 11,
+    tahun: int = 2026,
+    hari_per_minggu: int = 5,
+    potong_libur: bool = False,
+) -> tuple[str, str, dict[str, Any], Any, Any, Any, Any]:
     """Jalankan kalkulator cepat Pegawai Tidak Tetap / Bukan Pegawai ($0 LLM) & atur visibilitas."""
     is_bp = mode == "bukan_pegawai"
+    cal_enabled = bool(use_calendar and mode != "borongan")
     hari_val = int(jumlah_hari) if jumlah_hari is not None else 1
+    bln_val = int(bulan or 11) if cal_enabled else 0
+    thn_val = int(tahun or 2026) if cal_enabled else 0
+    hpm_val = int(hari_per_minggu or 5)
+
     if is_bp:
         res = hitung_pph21_bukan_pegawai(
             penghasilan_bruto=float(bruto or 0),
             biaya_pengurang_jasa=float(biaya_pengurang or 0),
             is_jasa_katering=bool(is_katering),
+            is_tarif_per_hari=cal_enabled,
+            jumlah_hari_kerja=hari_val,
+            periode_bulan=bln_val,
+            periode_tahun=thn_val,
+            hari_kerja_per_minggu=hpm_val,
+            potong_libur_nasional=bool(potong_libur),
         )
         slip_html = (
             render_bukan_pegawai_slip_html(res)
@@ -588,20 +661,27 @@ def _run_quick_flex_panel(
             penghasilan_bruto=float(bruto or 0),
             jumlah_hari_kerja=hari_val,
             is_upah_per_hari=(mode == "harian"),
+            periode_bulan=bln_val,
+            periode_tahun=thn_val,
+            hari_kerja_per_minggu=hpm_val,
+            potong_libur_nasional=bool(potong_libur),
         )
         slip_html = (
             render_ter_daily_slip_html(res)
             if res.get("status") == "ok"
             else render_validation_error_html(str(res.get("message", "Input tidak valid.")))
         )
-    readout = _format_flex_readout(mode, bruto, hari_val, biaya_pengurang)
+    raw_cal = res.get("periode_kalender")
+    cal_dict = raw_cal if isinstance(raw_cal, dict) else None
+    readout = _format_flex_readout(mode, bruto, hari_val, biaya_pengurang, cal_info=cal_dict)
     return (
         readout,
         slip_html,
         res,
-        gr.update(visible=not is_bp),
+        gr.update(visible=(not is_bp) and (not cal_enabled)),
         gr.update(visible=is_bp),
         gr.update(visible=is_bp),
+        gr.update(visible=cal_enabled),
     )
 
 
@@ -611,9 +691,13 @@ def _apply_flex_preset(
     hari: int,
     biaya: int,
     katering: bool,
-) -> tuple[str, int, int, int, bool]:
+    use_cal: bool,
+    bulan: int,
+    tahun: int,
+    hr_mgg: int,
+) -> tuple[str, int, int, int, bool, bool, int, int, int]:
     """Terapkan kombinasi preset cepat untuk Sub-Tab 4 (Tidak Tetap & Freelancer)."""
-    return mode, nominal, hari, biaya, katering
+    return mode, nominal, hari, biaya, katering, use_cal, bulan, tahun, hr_mgg
 
 
 def _build_flex_handoff_prompt(
@@ -622,11 +706,28 @@ def _build_flex_handoff_prompt(
     jumlah_hari: int,
     biaya_pengurang: float,
     is_katering: bool,
+    use_calendar: bool = False,
+    bulan: int = 11,
+    tahun: int = 2026,
+    hari_per_minggu: int = 5,
+    potong_libur: bool = False,
 ) -> str:
     """Susun prompt handoff 1-klik dari Sub-Tab 4 (Tidak Tetap & Freelancer) ke Tab AI Chat."""
     bruto_s = format_idr(float(bruto or 0))
     hari_v = max(1, int(jumlah_hari or 1))
+    bulan_map = {v: k.split(" (")[0] for k, v in CALENDAR_MONTH_CHOICES}
+    bulan_nama = bulan_map.get(int(bulan or 11), "November")
+    cal_clause = (
+        f" dalam sehari, {int(hari_per_minggu or 5)} hari kerja dalam seminggu untuk bulan "
+        f"{bulan_nama} {int(tahun or 2026)}"
+        + (" (potong tanggal merah libur nasional)" if potong_libur else "")
+    )
     if mode == "bukan_pegawai":
+        if use_calendar:
+            return (
+                f"Saya seorang freelancer dengan tarif {bruto_s}{cal_clause}. "
+                "Berapa gaji bulanan bersih dan potongan PPh 21 saya beserta dasar hukumnya?"
+            )
         extra = (
             " untuk jasa katering"
             if is_katering
@@ -646,6 +747,11 @@ def _build_flex_handoff_prompt(
             f"Saya Pegawai Tidak Tetap menerima upah borongan sebesar {bruto_s} untuk "
             f"{hari_v} hari kerja. Tolong hitung PPh 21 dan jelaskan dasar hukumnya."
         )
+    if use_calendar:
+        return (
+            f"Saya Pegawai Tidak Tetap (pekerja harian) menerima upah {bruto_s}{cal_clause}. "
+            "Berapa gaji bulanan bersih dan potongan PPh 21 saya beserta dasar hukumnya?"
+        )
     hari_part = f" selama {hari_v} hari kerja" if hari_v > 1 else ""
     return (
         f"Saya Pegawai Tidak Tetap (pekerja harian) menerima upah harian sebesar {bruto_s} "
@@ -660,10 +766,24 @@ def _handoff_flex_to_chat(
     jumlah_hari: int,
     biaya_pengurang: float,
     is_katering: bool,
+    use_calendar: bool = False,
+    bulan: int = 11,
+    tahun: int = 2026,
+    hari_per_minggu: int = 5,
+    potong_libur: bool = False,
 ) -> tuple[Any, str]:
     """Pindahkan fokus ke Tab Chat dengan prompt Pegawai Tidak Tetap / Freelancer terisi."""
     return gr.Tabs(selected="tab_chat"), _build_flex_handoff_prompt(
-        mode, bruto, jumlah_hari, biaya_pengurang, is_katering
+        mode,
+        bruto,
+        jumlah_hari,
+        biaya_pengurang,
+        is_katering,
+        use_calendar=use_calendar,
+        bulan=bulan,
+        tahun=tahun,
+        hari_per_minggu=hari_per_minggu,
+        potong_libur=potong_libur,
     )
 
 
@@ -1397,9 +1517,20 @@ def create_gradio_blocks(
                             )
                             with gr.Row(elem_classes=["pajakai-preset-row"]):
                                 flex_preset_btns: list[
-                                    tuple[gr.Button, str, int, int, int, bool]
+                                    tuple[gr.Button, str, int, int, int, bool, bool, int, int, int]
                                 ] = []
-                                for lbl, p_mode, p_amt, p_hari, p_biaya, p_kat in FLEX_PRESETS:
+                                for (
+                                    lbl,
+                                    p_mode,
+                                    p_amt,
+                                    p_hari,
+                                    p_biaya,
+                                    p_kat,
+                                    p_cal,
+                                    p_bln,
+                                    p_thn,
+                                    p_hpm,
+                                ) in FLEX_PRESETS:
                                     btn = gr.Button(
                                         lbl,
                                         size="sm",
@@ -1407,7 +1538,18 @@ def create_gradio_blocks(
                                         elem_classes=["pajakai-preset-btn"],
                                     )
                                     flex_preset_btns.append(
-                                        (btn, p_mode, p_amt, p_hari, p_biaya, p_kat)
+                                        (
+                                            btn,
+                                            p_mode,
+                                            p_amt,
+                                            p_hari,
+                                            p_biaya,
+                                            p_kat,
+                                            p_cal,
+                                            p_bln,
+                                            p_thn,
+                                            p_hpm,
+                                        )
                                     )
 
                             flex_mode = gr.Radio(
@@ -1421,8 +1563,11 @@ def create_gradio_blocks(
                                 ),
                             )
                             flex_bruto = gr.Number(
-                                label="Nominal Bruto — Upah Harian / Total Borongan / Jasa (Rp)",
-                                info="Isi upah per hari (mode Harian) atau total imbalan/borongan",
+                                label="Nominal Bruto — Upah/Tarif Harian atau Total Jasa (Rp)",
+                                info=(
+                                    "Isi nominal per hari (mode Harian / Kalender Bulan) atau "
+                                    "total imbalan proyek/borongan"
+                                ),
                                 value=210_000,
                                 minimum=0,
                                 step=50_000,
@@ -1437,6 +1582,38 @@ def create_gradio_blocks(
                                 precision=0,
                                 visible=True,
                             )
+                            flex_use_cal = gr.Checkbox(
+                                label=(
+                                    "📅 Hitung Hari Kerja Bulanan Otomatis dari Kalender Python "
+                                    "(untuk tarif per hari)"
+                                ),
+                                value=False,
+                            )
+                            with gr.Group(visible=False) as flex_cal_group:
+                                with gr.Row():
+                                    flex_bulan = gr.Dropdown(
+                                        choices=CALENDAR_MONTH_CHOICES,
+                                        value=11,
+                                        label="Bulan Kalender",
+                                    )
+                                    flex_tahun = gr.Number(
+                                        label="Tahun",
+                                        value=2026,
+                                        minimum=2024,
+                                        maximum=2035,
+                                        step=1,
+                                        precision=0,
+                                    )
+                                with gr.Row():
+                                    flex_hr_mgg = gr.Dropdown(
+                                        choices=WORKDAYS_PER_WEEK_CHOICES,
+                                        value=5,
+                                        label="Jadwal Hari Kerja / Minggu",
+                                    )
+                                    flex_potong_libur = gr.Checkbox(
+                                        label="Potong Tanggal Merah (SKB 3 Menteri)",
+                                        value=False,
+                                    )
                             flex_biaya = gr.Number(
                                 label="Pengurang Biaya Tenaga Kerja / Material / Pihak Ketiga (Rp)",
                                 info=(
@@ -1601,7 +1778,18 @@ def create_gradio_blocks(
         )
         handoff_flex_evt = flex_ask_ai_btn.click(
             fn=_handoff_flex_to_chat,
-            inputs=[flex_mode, flex_bruto, flex_hari, flex_biaya, flex_katering],
+            inputs=[
+                flex_mode,
+                flex_bruto,
+                flex_hari,
+                flex_biaya,
+                flex_katering,
+                flex_use_cal,
+                flex_bulan,
+                flex_tahun,
+                flex_hr_mgg,
+                flex_potong_libur,
+            ],
             outputs=[main_tabs, user_box],
             api_visibility="private",
         ).then(
@@ -1733,15 +1921,66 @@ def create_gradio_blocks(
             )
 
         # Reaktivitas Kalkulator Sub-Tab 4: Pegawai Tidak Tetap & Bukan Pegawai (Freelancer)
-        for btn, p_mode, p_amt, p_hari, p_biaya, p_kat in flex_preset_btns:
+        for (
+            btn,
+            p_mode,
+            p_amt,
+            p_hari,
+            p_biaya,
+            p_kat,
+            p_cal,
+            p_bln,
+            p_thn,
+            p_hpm,
+        ) in flex_preset_btns:
             btn.click(
-                fn=partial(_apply_flex_preset, p_mode, p_amt, p_hari, p_biaya, p_kat),
+                fn=partial(
+                    _apply_flex_preset,
+                    p_mode,
+                    p_amt,
+                    p_hari,
+                    p_biaya,
+                    p_kat,
+                    p_cal,
+                    p_bln,
+                    p_thn,
+                    p_hpm,
+                ),
                 inputs=None,
-                outputs=[flex_mode, flex_bruto, flex_hari, flex_biaya, flex_katering],
+                outputs=[
+                    flex_mode,
+                    flex_bruto,
+                    flex_hari,
+                    flex_biaya,
+                    flex_katering,
+                    flex_use_cal,
+                    flex_bulan,
+                    flex_tahun,
+                    flex_hr_mgg,
+                ],
                 api_visibility="private",
             )
-        flex_inputs = [flex_mode, flex_bruto, flex_hari, flex_biaya, flex_katering]
-        flex_outputs = [flex_readout, flex_slip, flex_json, flex_hari, flex_biaya, flex_katering]
+        flex_inputs = [
+            flex_mode,
+            flex_bruto,
+            flex_hari,
+            flex_biaya,
+            flex_katering,
+            flex_use_cal,
+            flex_bulan,
+            flex_tahun,
+            flex_hr_mgg,
+            flex_potong_libur,
+        ]
+        flex_outputs = [
+            flex_readout,
+            flex_slip,
+            flex_json,
+            flex_hari,
+            flex_biaya,
+            flex_katering,
+            flex_cal_group,
+        ]
         flex_btn.click(
             fn=_run_quick_flex_panel,
             inputs=flex_inputs,

@@ -8,14 +8,14 @@
 [![LangGraph + LangSmith](https://img.shields.io/badge/Agentic-LangGraph_%2B_LangSmith-1C3C3C)](https://www.langchain.com/langgraph)
 [![Neon pgvector + FTS](https://img.shields.io/badge/Vector_DB-Neon_pgvector_%2B_FTS_RRF-00E599?logo=postgresql&logoColor=white)](DECISIONS.md#adr-009-migrasi-semantic-rag-ke-unified-neon-postgresql-pgvector-hnsw--stemmer-indonesia-tsvector-hybrid-rrf--strict-zero-faiss-docker)
 [![Remote MCP Server](https://img.shields.io/badge/Protocol-Remote_MCP_Server-EA580C)](https://pajakai-copilot-708194695936.asia-east1.run.app/gradio_api/mcp/)
-[![Tests](https://img.shields.io/badge/Tests-158_Passed-10B981)](tests/)
+[![Tests](https://img.shields.io/badge/Tests-165_Passed-10B981)](tests/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-2563EB.svg)](LICENSE)
 
 [**🚀 Live Demo (Cloud Run)**](https://pajakai-copilot-708194695936.asia-east1.run.app) · [**📄 Swagger API Docs (`/docs`)**](https://pajakai-copilot-708194695936.asia-east1.run.app/docs) · [**🎬 Video Walkthrough (2 Menit)**](#demo-visual--inspeksi-trace-langsmith) · [**🔍 LangSmith Public Traces**](#evaluasi-kuantitatif-3-lapis-langsmith) · [**📐 Architecture Decisions**](DECISIONS.md)
 
 | Akurasi Nominal (`55 Kasus`) | Groundedness & Routing/Safety | Persistensi Multi-Turn | Rata-rata Biaya / Turn | Automated Test Gate | Biaya Hosting Cloud |
 | :---: | :---: | :---: | :---: | :---: | :---: |
-| **100,00%** *(vs 57,14% Naive RAG)* | **100,00%** | **5/5 PASS** *(Neon Postgres)* | **\$0,00096** | **158 Tests** *(\$0 CI)* | **\$0/bulan** *(Cloud Run + Neon)* |
+| **100,00%** *(vs 57,14% Naive RAG)* | **100,00%** | **5/5 PASS** *(Neon Postgres)* | **\$0,00096** | **165 Tests** *(\$0 CI)* | **\$0/bulan** *(Cloud Run + Neon)* |
 
 > **Disclaimer:** PajakAI Copilot bersifat edukatif untuk simulasi dan verifikasi referensi regulasi publik, bukan nasihat hukum atau pajak resmi yang mengikat. Dilarang memasukkan NIK, NPWP, nama lengkap, atau data pribadi asli.
 
@@ -115,7 +115,7 @@ Seluruh perubahan arsitektur divalidasi secara kuantitatif pada dataset **`pajak
 | **`v2-full-langgraph-reflection` *(55 kasus)*** | **100,00%** | **100,00%** | **99,00%** | **100,00%** | **100,00%** | **100,00%** | **100,00%** | **37,47s** | **\$0,00096** |
 
 - **Simulasi Multi-Turn (`openevals.simulators` + checkpointer):** **`5/5 PASS (100%)`** (`mt-01` s.d. `mt-05`).
-- **CI/CD Quality Gate ([.github/workflows/eval_ci.yml](.github/workflows/eval_ci.yml)):** Job 1 (`ruff` + **158 tes otomatis**, \$0 LLM) & Job 2 (LangSmith 16 kasus kritis) berjalan otomatis pada *Pull Request* ke `main`.
+- **CI/CD Quality Gate ([.github/workflows/eval_ci.yml](.github/workflows/eval_ci.yml)):** Job 1 (`ruff` + **165 tes otomatis**, \$0 LLM) & Job 2 (LangSmith 17 kasus kritis) berjalan otomatis pada *Pull Request* ke `main`.
 
 ### Inspeksi *Public Trace* LangSmith (Kasus Sintetis — Tanpa Login)
 
@@ -192,7 +192,7 @@ Endpoint lokal: **Web UI** `http://127.0.0.1:8000/` · **Swagger API** `http://1
 
 ### 3. Verifikasi, Pengujian & Evaluasi
 ```powershell
-# Linter ketat & seluruh 158 unit, red-team security, API, MCP, pgvector, deployment, & integrity test ($0 LLM)
+# Linter ketat & seluruh 165 unit, kalender, red-team security, API, MCP, pgvector, deployment, & integrity test ($0 LLM)
 uv run ruff check src scripts evals tests
 uv run pytest -m "not langsmith" -v
 
@@ -203,7 +203,7 @@ uv run python scripts/verify_system.py --check-live
 # Smoke test produksi terhadap server lokal atau Cloud Run live
 uv run python scripts/smoke_test_deployment.py --base-url https://pajakai-copilot-708194695936.asia-east1.run.app --expect-postgres --mode full
 
-# Evaluasi CI Gate LangSmith (16 kasus kritis) atau eksperimen 55 kasus penuh
+# Evaluasi CI Gate LangSmith (17 kasus kritis) atau eksperimen 58 kasus penuh
 uv run pytest tests/test_agent_evals.py -m langsmith -v -s
 uv run python evals/run_experiment.py --experiment all --subset full --multiturn
 ```
@@ -214,7 +214,7 @@ uv run python evals/run_experiment.py --experiment all --subset full --multiturn
 
 ```text
 pajakai-copilot/
-├── .github/workflows/eval_ci.yml   # CI/CD 2-Job: Lint + 158 Tests ($0) & LangSmith Eval Gate
+├── .github/workflows/eval_ci.yml   # CI/CD 2-Job: Lint + 165 Tests ($0) & LangSmith Eval Gate
 ├── data/
 │   ├── raw_pdfs/                   # 3 PDF resmi: PP 58/2023, PMK 168/2023, PMK 105/2025
 │   ├── seed_csv/                   # 5 CSV terkurasi (PTKP, 125 TER Bulanan, 2 TER Harian, Pasal 17, 133 KLU DTP)
@@ -229,15 +229,15 @@ pajakai-copilot/
 │   ├── schemas.py                  # Kontrak Pydantic (input, router, kalkulator, FX, reflection)
 │   ├── prompts.py                  # Loader & validator kelengkapan 7 bagian prompt
 │   ├── rag/                        # build_sqlite, ingest_pdfs, sql_engine, indonesian_fts, pgvector_store, vector_store
-│   ├── tools/                      # calculators.py (Decimal) & fx_api.py (Frankfurter v1)
+│   ├── tools/                      # calculators.py (Decimal), calendar_utils.py (SKB 3 Menteri), & fx_api.py (Frankfurter v1)
 │   ├── graph/                      # state.py, nodes.py, workflow.py, observability.py (PII redaction)
 │   └── ui/                         # api_server.py, gradio_app.py, theme.py, chat_history.py, mcp_tools.py, rate_limiter.py
-├── evals/                          # golden_dataset.json (55 kasus), seed_langsmith.py, evaluators.py, run_experiment.py
-├── tests/                          # conftest, calculators, sql_security, fx_api, graph_workflow, pgvector_hybrid, ui_and_security, deployment_readiness, system_integrity, agent_evals
+├── evals/                          # golden_dataset.json (58 kasus), seed_langsmith.py, evaluators.py, run_experiment.py
+├── tests/                          # conftest, calculators, calendar_utils, sql_security, fx_api, graph_workflow, pgvector_hybrid, ui_and_security, deployment_readiness, system_integrity, agent_evals
 ├── scripts/                        # extract_seed_csvs.py, migrate_postgres.py, verify_system.py, & smoke_test_deployment.py
 ├── Dockerfile                      # Multi-stage non-root zero-pickle container (uv -> python:3.12-slim)
 ├── docker-compose.yml              # Simulasi produksi lokal (APP_ENV=production + Neon Postgres)
-├── DECISIONS.md                    # Architecture Decision Records (ADR-001 s.d. ADR-010)
+├── DECISIONS.md                    # Architecture Decision Records (ADR-001 s.d. ADR-011)
 ├── LICENSE                         # MIT License
 └── pyproject.toml                  # Dependensi terkunci uv, metadata paket, & aturan Ruff/Pytest
 ```
@@ -254,5 +254,5 @@ pajakai-copilot/
 
 ## Dokumentasi Arsitektur & Lisensi
 
-- Catatan lengkap seluruh keputusan desain & *trade-off* tersedia di [**DECISIONS.md**](DECISIONS.md) (ADR-001 s.d. ADR-010).
+- Catatan lengkap seluruh keputusan desain & *trade-off* tersedia di [**DECISIONS.md**](DECISIONS.md) (ADR-001 s.d. ADR-011).
 - Dirilis di bawah lisensi [**MIT License**](LICENSE).

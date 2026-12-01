@@ -13,6 +13,7 @@ from src.tools.calculators import (
     calculate_pph21_ter_monthly,
     evaluate_dtp_2026_eligibility,
 )
+from src.tools.calendar_utils import get_today_wib, resolve_working_days_in_month
 
 _EDU_DISCLAIMER = (
     "Simulasi edukatif berdasarkan regulasi publik (PP 58/2023, PMK 168/2023, PMK 105/2025), "
@@ -158,6 +159,11 @@ def hitung_pph21_pegawai_tidak_tetap(
     penghasilan_bruto: float,
     jumlah_hari_kerja: int = 1,
     is_upah_per_hari: bool = True,
+    periode_bulan: int = 0,
+    periode_tahun: int = 0,
+    hari_kerja_per_minggu: int = 5,
+    jumlah_hari_tidak_masuk: int = 0,
+    potong_libur_nasional: bool = False,
 ) -> dict[str, Any]:
     """Hitung PPh 21 Pegawai Tidak Tetap / Tenaga Kerja Lepas (harian, mingguan, satuan, borongan).
 
@@ -165,24 +171,46 @@ def hitung_pph21_pegawai_tidak_tetap(
     huruf D (0% s.d. Rp 450.000/hari; 0,5% di atas Rp 450.000 s.d. Rp 2.500.000/hari) serta
     Tarif Progresif Pasal 17 x 50% penghasilan bruto sehari untuk di atas Rp 2.500.000/hari
     sesuai PMK Nomor 168 Tahun 2023 Pasal 12 ayat (2) & Pasal 16 ayat (2), tanpa perlu PTKP.
+    Mendukung resolusi hari kerja kalender bulanan deterministik bila `periode_bulan` (1-12) diisi.
 
     Args:
         penghasilan_bruto: Upah harian (jika is_upah_per_hari=True) atau total upah mingguan/
             satuan/borongan selama periode kerja (jika is_upah_per_hari=False) dalam Rupiah.
-        jumlah_hari_kerja: Jumlah hari kerja penyelesaian pekerjaan (>= 1, default 1).
+        jumlah_hari_kerja: Jumlah hari kerja penyelesaian pekerjaan (>= 1, default 1; otomatis
+            diganti hasil kalender bila `periode_bulan` > 0).
         is_upah_per_hari: True jika penghasilan_bruto adalah nominal per hari; False jika
             total upah borongan/mingguan/satuan yang akan dibagi jumlah_hari_kerja.
+        periode_bulan: Opsional bulan kalender (1-12; 0 = nonaktif) untuk menghitung hari kerja
+            secara deterministik dari kalender bulanan.
+        periode_tahun: Opsional tahun kalender (2024-2035; 0 = tahun WIB berjalan).
+        hari_kerja_per_minggu: Jadwal hari kerja per minggu (1-7, default 5 untuk Senin-Jumat).
+        jumlah_hari_tidak_masuk: Jumlah hari cuti/izin tambahan dalam bulan tersebut (>= 0).
+        potong_libur_nasional: Jika True, kurangkan Hari Libur Nasional SKB 3 Menteri pada hari
+            kerja untuk tahun yang tersedia di katalog.
 
     Returns:
         Dictionary berisi status, rata_rata_bruto_harian, skema_tarif, tarif_ter_harian_persen,
         dpp_harian, pph21_per_hari, pph21_total, take_home_pay_per_hari, take_home_pay_total,
-        catatan_kepatuhan, dasar_hukum, dan disclaimer.
+        periode_kalender, catatan_kepatuhan, dasar_hukum, dan disclaimer.
     """
     try:
+        cal_res = None
+        if int(periode_bulan or 0) > 0:
+            target_year = (
+                int(periode_tahun) if int(periode_tahun or 0) > 0 else get_today_wib().year
+            )
+            cal_res = resolve_working_days_in_month(
+                target_year,
+                int(periode_bulan),
+                hari_kerja_per_minggu=int(hari_kerja_per_minggu),
+                jumlah_hari_tidak_masuk=int(jumlah_hari_tidak_masuk),
+                potong_libur_nasional=bool(potong_libur_nasional),
+            )
         res = calculate_pph21_pegawai_tidak_tetap_harian(
             penghasilan_bruto,
             jumlah_hari_kerja=int(jumlah_hari_kerja),
             is_upah_per_hari=bool(is_upah_per_hari),
+            periode_kalender=cal_res,
         )
         return {**res.model_dump(), "status": "ok", "disclaimer": _EDU_DISCLAIMER}
     except (TaxValidationError, ValueError) as exc:
@@ -193,29 +221,69 @@ def hitung_pph21_bukan_pegawai(
     penghasilan_bruto: float,
     biaya_pengurang_jasa: float = 0.0,
     is_jasa_katering: bool = False,
+    is_tarif_per_hari: bool = False,
+    jumlah_hari_kerja: int = 1,
+    periode_bulan: int = 0,
+    periode_tahun: int = 0,
+    hari_kerja_per_minggu: int = 5,
+    jumlah_hari_tidak_masuk: int = 0,
+    potong_libur_nasional: bool = False,
 ) -> dict[str, Any]:
     """Hitung PPh 21 Bukan Pegawai / Freelancer / Tenaga Ahli / Pekerja Bebas (PMK 168/2023).
 
     Menghitung Dasar Pengenaan Pajak (DPP) sebesar 50% dari penghasilan bruto dasar dikalikan
     Tarif Progresif Pasal 17 ayat (1) huruf a UU HPP per masa pajak/penerimaan tanpa PTKP
-    sesuai PMK Nomor 168 Tahun 2023 Pasal 12 ayat (3)-(4) dan Pasal 16 ayat (3).
+    sesuai PMK Nomor 168 Tahun 2023 Pasal 12 ayat (3)-(4) dan Pasal 16 ayat (3). Mendukung
+    agregasi tarif harian x hari kerja kalender bulanan deterministik saat `periode_bulan` diisi.
 
     Args:
-        penghasilan_bruto: Total imbalan jasa bruto yang diterima dari pemotong pajak (IDR >= 0).
+        penghasilan_bruto: Total imbalan jasa bruto (atau tarif per hari jika `is_tarif_per_hari`
+            bernilai True / `periode_bulan` > 0) dalam Rupiah (IDR >= 0).
         biaya_pengurang_jasa: Biaya upah tenaga kerja yang dipekerjakan, material/barang, atau
             jasa pihak ketiga yang dipisahkan kontrak & didukung faktur (khusus non-katering).
         is_jasa_katering: True jika jasa katering (seluruh bruto dikenakan tanpa pengurang biaya).
+        is_tarif_per_hari: True jika `penghasilan_bruto` merupakan tarif harian untuk dikalikan
+            secara deterministik dengan jumlah hari kerja.
+        jumlah_hari_kerja: Jumlah hari kerja manual (>= 1, default 1) saat `is_tarif_per_hari=True`.
+        periode_bulan: Opsional bulan kalender (1-12; 0 = nonaktif) untuk menghitung hari kerja
+            secara deterministik dari kalender bulanan.
+        periode_tahun: Opsional tahun kalender (2024-2035; 0 = tahun WIB berjalan).
+        hari_kerja_per_minggu: Jadwal hari kerja per minggu (1-7, default 5 untuk Senin-Jumat).
+        jumlah_hari_tidak_masuk: Jumlah hari cuti/izin tambahan dalam bulan tersebut (>= 0).
+        potong_libur_nasional: Jika True, kurangkan Hari Libur Nasional SKB 3 Menteri pada hari
+            kerja untuk tahun yang tersedia di katalog.
 
     Returns:
         Dictionary berisi status, bruto_dasar, dpp_50_persen, breakdown_lapisan,
-        pph21_terutang, tarif_efektif_persen, take_home_pay_estimasi, catatan_kepatuhan,
-        dasar_hukum, dan disclaimer.
+        pph21_terutang, tarif_efektif_persen, take_home_pay_estimasi, periode_kalender,
+        catatan_klasifikasi_subjek, catatan_kepatuhan, dasar_hukum, dan disclaimer.
     """
     try:
+        cal_res = None
+        use_daily = bool(is_tarif_per_hari)
+        if int(periode_bulan or 0) > 0:
+            target_year = (
+                int(periode_tahun) if int(periode_tahun or 0) > 0 else get_today_wib().year
+            )
+            cal_res = resolve_working_days_in_month(
+                target_year,
+                int(periode_bulan),
+                hari_kerja_per_minggu=int(hari_kerja_per_minggu),
+                jumlah_hari_tidak_masuk=int(jumlah_hari_tidak_masuk),
+                potong_libur_nasional=bool(potong_libur_nasional),
+            )
+            use_daily = True
+        days_arg = cal_res.hari_kerja_efektif if cal_res is not None else (
+            int(jumlah_hari_kerja) if use_daily else None
+        )
         res = calculate_pph21_bukan_pegawai(
             penghasilan_bruto,
             biaya_pengurang_jasa=biaya_pengurang_jasa,
             is_jasa_katering=bool(is_jasa_katering),
+            jumlah_hari_kerja=days_arg,
+            is_tarif_per_hari=use_daily,
+            periode_kalender=cal_res,
+            sertakan_catatan_tidak_tetap=bool(use_daily and cal_res is not None),
         )
         return {**res.model_dump(), "status": "ok", "disclaimer": _EDU_DISCLAIMER}
     except (TaxValidationError, ValueError) as exc:

@@ -526,3 +526,81 @@ class TestLangGraphEndToEndMocked:
                 assert st_dtp["calculation_result"]["calc_type"] == "dtp_2026"
                 assert st_dtp["calculation_result"]["is_eligible_dtp"] is True
                 assert st_dtp["calculation_result"]["pph21_ditanggung_pemerintah"] == 25_000
+
+    async def test_freelancer_daily_monthly_calendar_guardrail_and_followup_absence(self) -> None:
+        # Simulasi bila LLM router nekat mengalikan sendiri (mis. 4.200.000 = 20 hari tebakan)
+        # padahal pengguna menulis '210.000 rupiah dalam sehari, 5 hari kerja dalam seminggu,
+        # bulan November 2026' -> guardrail wajib mengembalikan tarif harian mentah 210.000 &
+        # mendelegasikan kalender Nov 2026 (21 hari kerja) ke Python calendar_utils.py!
+        router_t1_wrong_mult = RouterDecision(
+            intent="tax_calculation",
+            extracted_params=ExtractedTaxParams(
+                subjek_pajak="bukan_pegawai",
+                skema_pembayaran="per_proyek_jasa",
+                gaji_bruto=4_200_000,  # tebakan LLM salah (20 hr), wajib diselamatkan guardrail!
+            ),
+        )
+        # Turn 2: pengguna menyatakan tidak masuk 2 hari -> Python hitung 19 hari kerja!
+        router_t2_absence = RouterDecision(
+            intent="tax_calculation",
+            extracted_params=ExtractedTaxParams(
+                subjek_pajak="bukan_pegawai",
+                skema_pembayaran="harian",
+                gaji_bruto=210_000,
+                is_nominal_per_hari=True,
+                periode_bulan=11,
+                periode_tahun=2026,
+                hari_kerja_per_minggu=5,
+                jumlah_hari_tidak_masuk=0,  # guardrail regex rescue -> 2 hari
+            ),
+        )
+        audit_ok = ReflectionAudit(
+            is_approved=True, math_consistent=True, citations_grounded=True, revision_feedback=None
+        )
+        fake_llm = FakeChatModel(
+            text_responses=[
+                "November 2026 (21 hari kerja): Bruto Rp 4.410.000, PPh 21 Rp 110.250, "
+                "bersih Rp 4.299.750 (PMK 168/2023). Jika Pegawai Tidak Tetap -> Rp 0.",
+                "Dengan 19 hari kerja efektif: Bruto Rp 3.990.000, PPh 21 Rp 99.750, "
+                "bersih Rp 3.890.250 (PMK 168/2023). Jika Pegawai Tidak Tetap -> Rp 0.",
+            ],
+            structured_map={
+                RouterDecision: [router_t1_wrong_mult, router_t2_absence],
+                ReflectionAudit: [audit_ok, audit_ok],
+            },
+        )
+        mock_docs = [
+            {"citation": "[PMK 168/2023 | Pasal 12 | hlm. 13]", "content": "Bukan Pegawai 50%"}
+        ]
+
+        with patch("src.graph.nodes.retrieve_legal_docs", return_value=mock_docs):
+            async with open_checkpointer(use_postgres=False, sqlite_path=":memory:") as cp:
+                graph = build_pajak_graph(checkpointer=cp, enable_reflection=True)
+                st1 = await run_agent_turn(
+                    graph,
+                    "saya adalah seorang freelancer dengan gaji 210.000 rupiah dalam sehari, "
+                    "5 hari kerja dalam seminggu. Berapa gaji bulanan bersih saya untuk bulan "
+                    "November 2026",
+                    thread_id="t-cal-nov-2026",
+                    extra_configurable={"fast_llm": fake_llm, "strong_llm": fake_llm},
+                )
+                calc1 = st1["calculation_result"]
+                assert calc1["tarif_per_hari"] == 210_000
+                assert calc1["jumlah_hari_kerja"] == 21
+                assert calc1["penghasilan_bruto"] == 4_410_000
+                assert calc1["pph21_terutang"] == 110_250
+                assert calc1["take_home_pay_estimasi"] == 4_299_750
+                assert calc1["periode_kalender"]["hari_kerja_efektif"] == 21
+                assert calc1["catatan_klasifikasi_subjek"] is not None
+
+                st2 = await run_agent_turn(
+                    graph,
+                    "kalau saya tidak masuk 2 hari di bulan tersebut?",
+                    thread_id="t-cal-nov-2026",
+                    extra_configurable={"fast_llm": fake_llm, "strong_llm": fake_llm},
+                )
+                calc2 = st2["calculation_result"]
+                assert calc2["jumlah_hari_kerja"] == 19
+                assert calc2["penghasilan_bruto"] == 3_990_000
+                assert calc2["pph21_terutang"] == 99_750
+                assert calc2["take_home_pay_estimasi"] == 3_890_250

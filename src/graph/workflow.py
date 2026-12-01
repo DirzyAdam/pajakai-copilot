@@ -42,6 +42,7 @@ _CHECKPOINT_ALLOWED_MODULES: list[tuple[str, str]] = [
     ("src.schemas", "ExtractedTaxParams"),
     ("src.schemas", "FXConversionResult"),
     ("src.schemas", "ReflectionAudit"),
+    ("src.schemas", "WorkingDaysCalendarResult"),
 ]
 
 

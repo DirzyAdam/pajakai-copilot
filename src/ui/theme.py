@@ -1503,6 +1503,22 @@ def render_ter_daily_slip_html(res: dict[str, Any]) -> str:
         else ""
     )
 
+    cal = res.get("periode_kalender") if isinstance(res.get("periode_kalender"), dict) else None
+    cal_row = ""
+    cal_note_block = ""
+    if cal:
+        cal_label = html.escape(
+            f"{cal.get('nama_bulan', '')} {cal.get('tahun', '')} "
+            f"({cal.get('hari_kerja_per_minggu', 5)} hr/mgg)"
+        )
+        cal_row = f"<tr><td>Periode Kalender (Python)</td><td>{cal_label}</td></tr>"
+        cal_note_txt = html.escape(str(cal.get("catatan_kalender") or ""))
+        if cal_note_txt:
+            cal_note_block = (
+                f"<div class='pajakai-slip-note'><strong>📅 Rincian Kalender:</strong> "
+                f"{cal_note_txt}</div>"
+            )
+
     return (
         "<div class='pajakai-slip'>"
         "<div class='pajakai-slip-head'>"
@@ -1541,12 +1557,14 @@ def render_ter_daily_slip_html(res: dict[str, Any]) -> str:
         f"{formula_html}"
         "</div>"
         "<table class='pajakai-kv-table'>"
+        f"{cal_row}"
         f"<tr><td>Total Penghasilan Bruto</td><td>{format_idr(total_bruto)}</td></tr>"
         f"<tr><td>Jumlah Hari Kerja</td><td>{hari} hari</td></tr>"
         f"<tr><td>Rata-Rata Bruto Harian</td><td>{format_idr(avg_daily)}/hari</td></tr>"
         "<tr><td>Status PTKP</td><td>Tidak diperlukan (TER Harian / Pasal 17)</td></tr>"
         "</table>"
         f"{tier_block}"
+        f"{cal_note_block}"
         f"<div class='pajakai-slip-note'><strong>Catatan Kepatuhan:</strong> {catatan}</div>"
         f"<div class='pajakai-slip-foot'>Dasar Hukum: {dasar}</div>"
         "</div>"
@@ -1556,6 +1574,9 @@ def render_ter_daily_slip_html(res: dict[str, Any]) -> str:
 def render_bukan_pegawai_slip_html(res: dict[str, Any]) -> str:
     """Render Kartu Slip PPh 21 Bukan Pegawai / Freelancer / Tenaga Ahli (PMK 168/2023)."""
     bruto = int(res["penghasilan_bruto"])
+    tarif_harian = res.get("tarif_per_hari")
+    hari_kerja = res.get("jumlah_hari_kerja")
+    cal = res.get("periode_kalender") if isinstance(res.get("periode_kalender"), dict) else None
     biaya = int(res.get("biaya_pengurang_jasa", 0))
     is_katering = bool(res.get("is_jasa_katering", False))
     bruto_dasar = int(res["bruto_dasar"])
@@ -1563,6 +1584,7 @@ def render_bukan_pegawai_slip_html(res: dict[str, Any]) -> str:
     pph = int(res["pph21_terutang"])
     thp = int(res["take_home_pay_estimasi"])
     eff_pct = float(res["tarif_efektif_persen"])
+    catatan_subjek = html.escape(str(res.get("catatan_klasifikasi_subjek") or ""))
     catatan = html.escape(str(res.get("catatan_kepatuhan") or ""))
     dasar = html.escape(str(res["dasar_hukum"]))
 
@@ -1584,6 +1606,34 @@ def render_bukan_pegawai_slip_html(res: dict[str, Any]) -> str:
         "<thead><tr><th>Lapisan</th><th>Tarif</th><th>DPP Terkena</th><th>PPh 21</th></tr></thead>"
         f"<tbody>{tier_rows_html}</tbody></table></div>"
         if tier_rows_html
+        else ""
+    )
+
+    cal_rows = ""
+    cal_note_block = ""
+    if cal:
+        cal_label = html.escape(
+            f"{cal.get('nama_bulan', '')} {cal.get('tahun', '')} "
+            f"({cal.get('hari_kerja_efektif', hari_kerja)} hr · "
+            f"{cal.get('hari_kerja_per_minggu', 5)} hr/mgg)"
+        )
+        cal_rows += f"<tr><td>Periode Kalender (Python)</td><td>{cal_label}</td></tr>"
+        cal_note_txt = html.escape(str(cal.get("catatan_kalender") or ""))
+        if cal_note_txt:
+            cal_note_block = (
+                f"<div class='pajakai-slip-note'><strong>📅 Rincian Kalender:</strong> "
+                f"{cal_note_txt}</div>"
+            )
+    if tarif_harian is not None and hari_kerja is not None:
+        cal_rows += (
+            f"<tr><td>Basis Harian</td>"
+            f"<td>{format_idr(int(tarif_harian))}/hari × {int(hari_kerja)} hari</td></tr>"
+        )
+
+    subjek_note_block = (
+        f"<div class='pajakai-slip-note'><strong>⚖️ Catatan Klasifikasi Subjek:</strong> "
+        f"{catatan_subjek}</div>"
+        if catatan_subjek
         else ""
     )
 
@@ -1633,12 +1683,15 @@ def render_bukan_pegawai_slip_html(res: dict[str, Any]) -> str:
         f"PPh 21 = Tarif Pasal 17 × {format_idr(dpp)} = <strong>{format_idr(pph)}</strong>"
         "</div>"
         "<table class='pajakai-kv-table'>"
+        f"{cal_rows}"
         f"<tr><td>Imbalan Jasa Bruto</td><td>{format_idr(bruto)}</td></tr>"
         f"{deduction_row}"
         f"<tr><td>Penghasilan Bruto Dasar</td><td>{format_idr(bruto_dasar)}</td></tr>"
         f"<tr><td>DPP (50% × Bruto Dasar)</td><td>{format_idr(dpp)}</td></tr>"
         "</table>"
         f"{tier_block}"
+        f"{cal_note_block}"
+        f"{subjek_note_block}"
         f"<div class='pajakai-slip-note'><strong>Catatan Kepatuhan:</strong> {catatan}</div>"
         f"<div class='pajakai-slip-foot'>Dasar Hukum: {dasar}</div>"
         "</div>"

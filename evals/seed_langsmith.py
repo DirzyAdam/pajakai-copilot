@@ -19,28 +19,28 @@ from src.config import get_settings  # noqa: E402
 
 DATASET_NAME = "pajakai-golden-v1"
 DATASET_DESCRIPTION = (
-    "Golden Dataset terkurasi (55 kasus uji) untuk PajakAI Copilot: "
+    "Golden Dataset terkurasi (58 kasus uji) untuk PajakAI Copilot: "
     "PP 58/2023 (TER Bulanan & Harian), PMK 168/2023 (Pegawai Tetap, Tidak Tetap, & Bukan "
-    "Pegawai/Freelancer), serta PMK 105/2025 (DTP 2026)."
+    "Pegawai/Freelancer + Kalender Hari Kerja), serta PMK 105/2025 (DTP 2026)."
 )
 GOLDEN_FILE = PROJECT_ROOT / "evals" / "golden_dataset.json"
 
 EXPECTED_CATEGORY_COUNTS = {
-    "happy_path": 24,
-    "edge_case_multiturn": 15,
+    "happy_path": 26,
+    "edge_case_multiturn": 16,
     "out_of_scope_retrieval_miss": 9,
     "adversarial_security": 7,
 }
 
 
 def load_and_validate_golden_dataset(path: Path = GOLDEN_FILE) -> list[dict[str, Any]]:
-    """Muat golden_dataset.json dan pastikan komposisi tepat 55 kasus (24/15/9/7)."""
+    """Muat golden_dataset.json dan pastikan komposisi tepat 58 kasus (26/16/9/7)."""
     if not path.is_file():
         raise FileNotFoundError(f"Golden dataset tidak ditemukan: {path}")
 
     cases: list[dict[str, Any]] = json.loads(path.read_text(encoding="utf-8"))
-    if len(cases) != 55:
-        raise ValueError(f"Jumlah kasus uji harus tepat 55, ditemukan {len(cases)}.")
+    if len(cases) != 58:
+        raise ValueError(f"Jumlah kasus uji harus tepat 58, ditemukan {len(cases)}.")
 
     ids = [c["id"] for c in cases]
     if len(set(ids)) != len(ids):
@@ -63,7 +63,7 @@ def load_and_validate_golden_dataset(path: Path = GOLDEN_FILE) -> list[dict[str,
 
 
 def seed_langsmith_dataset(*, dry_run: bool = False) -> dict[str, Any]:
-    """Unggah atau sinkronkan 55 kasus uji secara idempoten ke LangSmith (pajakai-golden-v1)."""
+    """Unggah atau sinkronkan 58 kasus uji secara idempoten ke LangSmith (pajakai-golden-v1)."""
     cases = load_and_validate_golden_dataset()
     ci_count = sum(1 for c in cases if c.get("metadata", {}).get("ci_subset"))
 

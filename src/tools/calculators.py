@@ -25,6 +25,7 @@ from src.schemas import (
     ReconciliationStatus,
     SkemaPembayaranType,
     TERMonthlyResult,
+    WorkingDaysCalendarResult,
 )
 
 DTP_2026_MAX_FIXED_GROSS = 10_000_000
@@ -271,6 +272,7 @@ def calculate_pph21_pegawai_tidak_tetap_harian(
     *,
     jumlah_hari_kerja: int = 1,
     is_upah_per_hari: bool = True,
+    periode_kalender: WorkingDaysCalendarResult | None = None,
     db_path: Path | None = None,
 ) -> NonPermanentDailyResult:
     """Hitung PPh 21 Pegawai Tidak Tetap (Tenaga Kerja Lepas) tidak dibayar bulanan.
@@ -287,6 +289,8 @@ def calculate_pph21_pegawai_tidak_tetap_harian(
         jumlah_hari_kerja: Jumlah hari kerja penyelesaian pekerjaan (>= 1, default 1).
         is_upah_per_hari: True jika penghasilan_bruto adalah nominal per hari; False jika
             penghasilan_bruto adalah total borongan/mingguan/satuan yang dibagi jumlah_hari_kerja.
+        periode_kalender: Hasil opsional `resolve_working_days_in_month()` bila jumlah hari kerja
+            dihitung otomatis dari kalender bulan & jadwal kerja mingguan.
         db_path: Path opsional ke database SQLite pajak.db.
 
     Returns:
@@ -297,21 +301,26 @@ def calculate_pph21_pegawai_tidak_tetap_harian(
         TaxValidationError: Jika nominal negatif/non-finite atau jumlah_hari_kerja < 1.
     """
     bruto_int = _to_non_negative_int_rupiah(penghasilan_bruto, "penghasilan_bruto")
-    if isinstance(jumlah_hari_kerja, bool) or not isinstance(jumlah_hari_kerja, int):
+    effective_days = (
+        periode_kalender.hari_kerja_efektif
+        if periode_kalender is not None
+        else jumlah_hari_kerja
+    )
+    if isinstance(effective_days, bool) or not isinstance(effective_days, int):
         raise TaxValidationError("jumlah_hari_kerja wajib berupa bilangan bulat >= 1.")
-    if jumlah_hari_kerja < 1:
+    if effective_days < 1:
         raise TaxValidationError(
-            f"jumlah_hari_kerja minimal 1 hari (diterima: {jumlah_hari_kerja})."
+            f"jumlah_hari_kerja minimal 1 hari (diterima: {effective_days})."
         )
 
     if is_upah_per_hari:
         avg_daily_dec = Decimal(bruto_int)
         rata_rata_harian = bruto_int
-        total_bruto = bruto_int * jumlah_hari_kerja
+        total_bruto = bruto_int * effective_days
         skema_pembayaran: Literal["harian", "mingguan_satuan_borongan"] = "harian"
     else:
         total_bruto = bruto_int
-        avg_daily_dec = Decimal(bruto_int) / Decimal(jumlah_hari_kerja)
+        avg_daily_dec = Decimal(bruto_int) / Decimal(effective_days)
         rata_rata_harian = math.floor(avg_daily_dec)
         skema_pembayaran = "mingguan_satuan_borongan"
 
@@ -340,7 +349,7 @@ def calculate_pph21_pegawai_tidak_tetap_harian(
         dpp_harian = math.floor(avg_daily_dec * Decimal("0.5"))
         pph21_per_hari, breakdown = _apply_pasal17_brackets(dpp_harian, db_path=db_path)
 
-    pph21_total = pph21_per_hari * jumlah_hari_kerja
+    pph21_total = pph21_per_hari * effective_days
     thp_per_hari = max(0, rata_rata_harian - pph21_per_hari)
     thp_total = max(0, total_bruto - pph21_total)
 
@@ -353,14 +362,14 @@ def calculate_pph21_pegawai_tidak_tetap_harian(
     else:
         catatan = (
             f"PPh 21 yang dipotong pemberi kerja sebesar {_format_rp_id(pph21_per_hari)}/hari "
-            f"(total {_format_rp_id(pph21_total)} untuk {jumlah_hari_kerja} hari) merupakan "
+            f"(total {_format_rp_id(pph21_total)} untuk {effective_days} hari) merupakan "
             "kredit pajak yang dapat diperhitungkan pada SPT Tahunan Orang Pribadi."
         )
 
     return NonPermanentDailyResult(
         skema_pembayaran=skema_pembayaran,
         total_bruto=total_bruto,
-        jumlah_hari_kerja=jumlah_hari_kerja,
+        jumlah_hari_kerja=effective_days,
         rata_rata_bruto_harian=rata_rata_harian,
         skema_tarif=skema_tarif,
         tarif_ter_harian_persen=tarif_ter_harian_persen,
@@ -370,6 +379,7 @@ def calculate_pph21_pegawai_tidak_tetap_harian(
         pph21_total=pph21_total,
         take_home_pay_per_hari=thp_per_hari,
         take_home_pay_total=thp_total,
+        periode_kalender=periode_kalender,
         catatan_kepatuhan=catatan,
     )
 
@@ -379,32 +389,68 @@ def calculate_pph21_bukan_pegawai(
     *,
     biaya_pengurang_jasa: int | float = 0,
     is_jasa_katering: bool = False,
+    jumlah_hari_kerja: int | None = None,
+    is_tarif_per_hari: bool = False,
+    periode_kalender: WorkingDaysCalendarResult | None = None,
+    sertakan_catatan_tidak_tetap: bool = False,
     db_path: Path | None = None,
 ) -> NonEmployeeResult:
     """Hitung PPh 21 Bukan Pegawai / Freelancer / Tenaga Ahli sesuai PMK 168/2023.
 
     Rumus deterministik per masa pajak / penerimaan (non-kumulatif, tanpa PTKP):
-        Bruto Dasar = Bruto (atau Bruto - Biaya Tenaga Kerja/Material/Pihak Ketiga non-katering)
+        Total Bruto = tarif_harian * hari_kerja (bila is_tarif_per_hari=True) atau bruto proyek
+        Bruto Dasar = Total Bruto (atau dikurangi biaya tenaga kerja/material/pihak ketiga)
         DPP         = floor(50% * Bruto Dasar)
         PPh 21      = Tarif Progresif Pasal 17 ayat (1) huruf a UU HPP * DPP
 
     Args:
-        penghasilan_bruto: Imbalan jasa bruto yang diterima dari pemotong pajak (IDR >= 0).
+        penghasilan_bruto: Imbalan jasa bruto total (jika is_tarif_per_hari=False) atau tarif
+            harian (jika is_tarif_per_hari=True), IDR >= 0.
         biaya_pengurang_jasa: Pembayaran upah tenaga kerja yang dipekerjakan, material/barang,
             atau jasa pihak ketiga yang dipisahkan dalam kontrak & didukung faktur (khusus
             jasa selain katering sesuai PMK 168/2023 Pasal 12 ayat (4) huruf b).
         is_jasa_katering: True jika jasa katering (seluruh bruto dihitung tanpa pengurang biaya).
+        jumlah_hari_kerja: Jumlah hari kerja opsional (>= 1) untuk agregasi tarif harian.
+        is_tarif_per_hari: True jika `penghasilan_bruto` adalah nominal per hari yang perlu
+            dikalikan secara deterministik dengan jumlah hari kerja.
+        periode_kalender: Hasil opsional `resolve_working_days_in_month()` bila hari kerja
+            dihitung otomatis dari bulan, tahun, dan pola hari kerja per minggu.
+        sertakan_catatan_tidak_tetap: True bila pengguna menyebut 'freelancer' sekaligus tarif
+            harian/jadwal kerja rutin — menambahkan perbandingan deterministik dengan skema
+            Pegawai Tidak Tetap (TER Harian) agar pengguna memahami perbedaan pajaknya.
         db_path: Path opsional ke database SQLite pajak.db.
 
     Returns:
         NonEmployeeResult berisi bruto dasar, DPP 50%, rincian lapisan Pasal 17, PPh 21
-        terutang, tarif efektif, dan estimasi take-home pay.
+        terutang, tarif efektif, estimasi take-home pay, periode kalender, dan catatan hukum.
 
     Raises:
-        TaxValidationError: Jika nominal negatif atau biaya pengurang melebihi bruto.
+        TaxValidationError: Jika nominal/hari negatif atau biaya pengurang melebihi bruto.
     """
-    bruto_int = _to_non_negative_int_rupiah(penghasilan_bruto, "penghasilan_bruto")
+    raw_bruto_int = _to_non_negative_int_rupiah(penghasilan_bruto, "penghasilan_bruto")
     biaya_int = _to_non_negative_int_rupiah(biaya_pengurang_jasa, "biaya_pengurang_jasa")
+
+    resolved_days: int | None = None
+    if periode_kalender is not None:
+        resolved_days = periode_kalender.hari_kerja_efektif
+    elif jumlah_hari_kerja is not None:
+        if isinstance(jumlah_hari_kerja, bool) or not isinstance(jumlah_hari_kerja, int):
+            raise TaxValidationError("jumlah_hari_kerja wajib berupa bilangan bulat >= 1.")
+        resolved_days = jumlah_hari_kerja
+
+    if resolved_days is not None and resolved_days < 1:
+        raise TaxValidationError(
+            f"jumlah_hari_kerja minimal 1 hari (diterima: {resolved_days})."
+        )
+
+    tarif_per_hari: int | None = None
+    if is_tarif_per_hari:
+        effective_days = resolved_days if resolved_days is not None else 1
+        tarif_per_hari = raw_bruto_int
+        bruto_int = tarif_per_hari * effective_days
+        resolved_days = effective_days
+    else:
+        bruto_int = raw_bruto_int
 
     if not is_jasa_katering and biaya_int > bruto_int:
         raise TaxValidationError(
@@ -425,6 +471,58 @@ def calculate_pph21_bukan_pegawai(
         else 0.0
     )
     take_home_pay = max(0, bruto_int - pph21_terutang)
+
+    # Perbandingan edukatif deterministik bila freelancer dibayar harian / jadwal kerja rutin
+    catatan_klasifikasi: str | None = None
+    if sertakan_catatan_tidak_tetap and tarif_per_hari is not None:
+        days_cmp = resolved_days or 1
+        alt_daily = calculate_pph21_pegawai_tidak_tetap_harian(
+            tarif_per_hari,
+            jumlah_hari_kerja=days_cmp,
+            is_upah_per_hari=True,
+            periode_kalender=periode_kalender,
+            db_path=db_path,
+        )
+        if alt_daily.skema_tarif == "ter_harian_0":
+            skema_lbl = "TER Harian 0% (karena upah harian <= Rp 450.000/hari)"
+        elif alt_daily.skema_tarif == "ter_harian_0_5":
+            skema_lbl = "TER Harian 0,5% (upah harian > Rp 450.000 s.d. Rp 2.500.000/hari)"
+        else:
+            skema_lbl = "Tarif Pasal 17 x 50% bruto harian (upah harian > Rp 2.500.000/hari)"
+
+        selisih_pph = pph21_terutang - alt_daily.pph21_total
+        if selisih_pph > 0:
+            selisih_txt = (
+                f"lebih rendah {_format_rp_id(selisih_pph)} dibandingkan potongan Bukan Pegawai"
+            )
+        elif selisih_pph < 0:
+            selisih_txt = (
+                f"lebih tinggi {_format_rp_id(abs(selisih_pph))} dibanding potongan Bukan Pegawai"
+            )
+        else:
+            selisih_txt = "sama besar dengan potongan Bukan Pegawai"
+
+        catatan_klasifikasi = (
+            "PENTING — Perbedaan Status Hukum Pajak (Bukan Pegawai/Freelancer vs Pegawai Tidak "
+            "Tetap/Pekerja Harian Lepas): Dalam keseharian, pekerjaan berupah harian dengan "
+            "jadwal kerja rutin sering disebut 'freelancer', padahal menurut PMK 168/2023 "
+            "keduanya adalah subjek pajak berbeda dengan hasil potongan berbeda jauh. "
+            "(1) BUKAN PEGAWAI / FREELANCER (Pasal 1 angka 12 PMK 168/2023 — hasil di atas): "
+            "berlaku jika Anda pemberi jasa independen di luar hubungan kerja pegawai (bekerja "
+            "berdasarkan kontrak proyek/jasa bebas, bukan bawahan/shift perusahaan, umumnya "
+            "menagih via invoice jasa) → PPh 21 = "
+            f"{_format_rp_id(pph21_terutang)}, gaji bersih = {_format_rp_id(take_home_pay)}. "
+            "(2) PEGAWAI TIDAK TETAP / PEKERJA HARIAN LEPAS (Pasal 1 angka 11 PMK 168/2023 & "
+            "PP 58/2023 Lampiran huruf D): berlaku jika Anda bekerja berdasarkan kesepakatan "
+            "kerja pada pemberi kerja dengan jadwal kerja rutin dan dibayar berdasarkan jumlah "
+            f"hari masuk kerja. Dengan upah {_format_rp_id(tarif_per_hari)}/hari selama "
+            f"{days_cmp} hari (total {_format_rp_id(alt_daily.total_bruto)}), berlaku "
+            f"{skema_lbl} → PPh 21 = {_format_rp_id(alt_daily.pph21_total)} "
+            f"({selisih_txt}), gaji bersih = {_format_rp_id(alt_daily.take_home_pay_total)}. "
+            "Cara memastikan status Anda: cek kontrak kerja atau kode jenis pemotongan pada "
+            "Bukti Potong PPh 21 dari pemberi kerja/klien Anda. Jika Anda sebenarnya tergolong "
+            "Pegawai Tidak Tetap, silakan balas 'hitung ulang sebagai Pegawai Tidak Tetap'."
+        )
 
     if is_jasa_katering:
         catatan = (
@@ -448,6 +546,9 @@ def calculate_pph21_bukan_pegawai(
 
     return NonEmployeeResult(
         penghasilan_bruto=bruto_int,
+        tarif_per_hari=tarif_per_hari,
+        jumlah_hari_kerja=resolved_days,
+        periode_kalender=periode_kalender,
         biaya_pengurang_jasa=applied_deduction,
         is_jasa_katering=is_jasa_katering,
         bruto_dasar=bruto_dasar,
@@ -456,6 +557,7 @@ def calculate_pph21_bukan_pegawai(
         pph21_terutang=pph21_terutang,
         tarif_efektif_persen=tarif_efektif,
         take_home_pay_estimasi=take_home_pay,
+        catatan_klasifikasi_subjek=catatan_klasifikasi,
         catatan_kepatuhan=catatan,
     )
 

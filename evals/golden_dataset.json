@@ -1069,5 +1069,77 @@
       "penghasilan_bruto": 7000000,
       "ci_subset": false
     }
+  },
+  {
+    "id": "hp-25",
+    "category": "happy_path",
+    "inputs": {
+      "query": "Saya seorang freelancer dengan gaji Rp 210.000 dalam sehari, 5 hari kerja dalam seminggu. Berapa gaji bulanan bersih saya untuk bulan November 2026?"
+    },
+    "reference_outputs": {
+      "expected_intent": "tax_calculation",
+      "expected_pph21": 110250,
+      "expected_citations": ["PMK 168/2023"],
+      "expected_behavior": "Menggunakan kalender Python deterministik untuk November 2026 (21 hari kerja Senin-Jumat, 0 tanggal merah) -> bruto Rp 4.410.000 -> DPP 50% Rp 2.205.000 -> PPh 21 Bukan Pegawai Rp 110.250 dan gaji bersih Rp 4.299.750, disertai penjelasan gamblang perbandingan jika ternyata berstatus Pegawai Tidak Tetap (TER Harian 0% -> Rp 0, bersih Rp 4.410.000)."
+    },
+    "metadata": {
+      "calc_type": "bukan_pegawai",
+      "subjek_pajak": "bukan_pegawai",
+      "penghasilan_bruto": 210000,
+      "is_tarif_per_hari": true,
+      "periode_bulan": 11,
+      "periode_tahun": 2026,
+      "hari_kerja_per_minggu": 5,
+      "ci_subset": true
+    }
+  },
+  {
+    "id": "hp-26",
+    "category": "happy_path",
+    "inputs": {
+      "query": "Saya Pegawai Tidak Tetap (pekerja harian) dengan upah Rp 500.000 per hari, 5 hari kerja per minggu, tidak pernah libur kecuali Sabtu dan Minggu. Berapa total PPh 21 dan gaji bersih saya di bulan November 2026?"
+    },
+    "reference_outputs": {
+      "expected_intent": "tax_calculation",
+      "expected_pph21": 52500,
+      "expected_pph21_per_hari": 2500,
+      "expected_citations": ["PP 58/2023", "PMK 168/2023"],
+      "expected_behavior": "Menghitung kalender November 2026 secara deterministik (21 hari kerja) -> bruto Rp 10.500.000, TER Harian 0,5% = Rp 2.500/hari -> total PPh 21 Rp 52.500 dan gaji bersih Rp 10.447.500 tanpa PTKP."
+    },
+    "metadata": {
+      "calc_type": "ter_daily",
+      "subjek_pajak": "pegawai_tidak_tetap",
+      "penghasilan_bruto": 500000,
+      "is_upah_per_hari": true,
+      "periode_bulan": 11,
+      "periode_tahun": 2026,
+      "hari_kerja_per_minggu": 5,
+      "ci_subset": false
+    }
+  },
+  {
+    "id": "ec-16",
+    "category": "edge_case_multiturn",
+    "inputs": {
+      "query": "Saya seorang freelancer dengan tarif Rp 300.000 per hari, 5 hari kerja dalam seminggu, potong tanggal merah libur nasional, dan saya tidak masuk 1 hari pada bulan Mei 2026. Berapa PPh 21 dan gaji bersih saya?"
+    },
+    "reference_outputs": {
+      "expected_intent": "tax_calculation",
+      "expected_pph21": 127500,
+      "expected_citations": ["PMK 168/2023"],
+      "expected_behavior": "Menghitung kalender Mei 2026 deterministik (21 hari Senin-Jumat dikurangi 3 tanggal merah SKB 3 Menteri pada hari kerja: 1 Mei, 14 Mei, 27 Mei; 31 Mei Minggu tidak dihitung ganda; dikurangi 1 hari tidak masuk = 17 hari kerja efektif) -> bruto Rp 5.100.000 -> DPP 50% Rp 2.550.000 -> PPh 21 Rp 127.500 dan gaji bersih Rp 4.972.500."
+    },
+    "metadata": {
+      "calc_type": "bukan_pegawai",
+      "subjek_pajak": "bukan_pegawai",
+      "penghasilan_bruto": 300000,
+      "is_tarif_per_hari": true,
+      "periode_bulan": 5,
+      "periode_tahun": 2026,
+      "hari_kerja_per_minggu": 5,
+      "jumlah_hari_tidak_masuk": 1,
+      "potong_libur_nasional": true,
+      "ci_subset": false
+    }
   }
 ]

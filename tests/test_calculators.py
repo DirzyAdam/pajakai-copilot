@@ -23,6 +23,7 @@ from src.tools.calculators import (
     calculate_pph21_ter_monthly,
     evaluate_dtp_2026_eligibility,
 )
+from src.tools.calendar_utils import resolve_working_days_in_month
 
 GOLDEN_PATH = Path(__file__).resolve().parent.parent / "evals" / "golden_dataset.json"
 
@@ -308,6 +309,43 @@ class TestNonEmployeeCalculator:
         assert tuan_t.tarif_efektif_persen == 2.5
         assert tuan_t.take_home_pay_estimasi == 6_825_000
 
+    def test_bukan_pegawai_daily_rate_with_calendar_and_subject_comparison_note(self) -> None:
+        cal_nov = resolve_working_days_in_month(2026, 11, hari_kerja_per_minggu=5)
+        res = calculate_pph21_bukan_pegawai(
+            210_000,
+            is_tarif_per_hari=True,
+            periode_kalender=cal_nov,
+            sertakan_catatan_tidak_tetap=True,
+        )
+        assert res.tarif_per_hari == 210_000
+        assert res.jumlah_hari_kerja == 21
+        assert res.penghasilan_bruto == 4_410_000
+        assert res.dpp_50_persen == 2_205_000
+        assert res.pph21_terutang == 110_250
+        assert res.take_home_pay_estimasi == 4_299_750
+        assert res.periode_kalender is not None
+        assert res.periode_kalender.nama_bulan == "November"
+        assert res.catatan_klasifikasi_subjek is not None
+        assert "PEGAWAI TIDAK TETAP" in res.catatan_klasifikasi_subjek
+        assert "Rp 0" in res.catatan_klasifikasi_subjek
+        assert "Rp 4.410.000" in res.catatan_klasifikasi_subjek
+        assert "Rp 110.250" in res.catatan_klasifikasi_subjek
+
+        # Pegawai Tidak Tetap harian dengan kalender Mei 2026 (potong 3 libur nasional = 18 hari)
+        cal_mei = resolve_working_days_in_month(
+            2026, 5, hari_kerja_per_minggu=5, potong_libur_nasional=True
+        )
+        res_np = calculate_pph21_pegawai_tidak_tetap_harian(
+            500_000,
+            is_upah_per_hari=True,
+            periode_kalender=cal_mei,
+        )
+        assert res_np.jumlah_hari_kerja == 18
+        assert res_np.total_bruto == 9_000_000
+        assert res_np.pph21_per_hari == 2_500
+        assert res_np.pph21_total == 45_000
+        assert res_np.take_home_pay_total == 8_955_000
+
         # Contoh V.1 (Tuan U): pengacara Rp 400 jt -> DPP 200 jt -> 3 jt + 21 jt = Rp 24.000.000
         tuan_u = calculate_pph21_bukan_pegawai(400_000_000)
         assert tuan_u.dpp_50_persen == 200_000_000
@@ -355,10 +393,22 @@ class TestGoldenDatasetExactSynchronization:
                 checked += 1
 
             elif calc_type == "ter_daily":
+                cal_d = (
+                    resolve_working_days_in_month(
+                        meta["periode_tahun"],
+                        meta["periode_bulan"],
+                        hari_kerja_per_minggu=meta.get("hari_kerja_per_minggu", 5),
+                        jumlah_hari_tidak_masuk=meta.get("jumlah_hari_tidak_masuk", 0),
+                        potong_libur_nasional=meta.get("potong_libur_nasional", False),
+                    )
+                    if meta.get("periode_bulan")
+                    else None
+                )
                 res = calculate_pph21_pegawai_tidak_tetap_harian(
                     meta["penghasilan_bruto"],
                     jumlah_hari_kerja=meta.get("jumlah_hari_kerja", 1),
                     is_upah_per_hari=meta.get("is_upah_per_hari", True),
+                    periode_kalender=cal_d,
                 )
                 assert res.pph21_total == ref["expected_pph21"], case["id"]
                 if "expected_pph21_per_hari" in ref:
@@ -366,10 +416,23 @@ class TestGoldenDatasetExactSynchronization:
                 checked += 1
 
             elif calc_type == "bukan_pegawai":
+                cal_bp = (
+                    resolve_working_days_in_month(
+                        meta["periode_tahun"],
+                        meta["periode_bulan"],
+                        hari_kerja_per_minggu=meta.get("hari_kerja_per_minggu", 5),
+                        jumlah_hari_tidak_masuk=meta.get("jumlah_hari_tidak_masuk", 0),
+                        potong_libur_nasional=meta.get("potong_libur_nasional", False),
+                    )
+                    if meta.get("periode_bulan")
+                    else None
+                )
                 res = calculate_pph21_bukan_pegawai(
                     meta["penghasilan_bruto"],
                     biaya_pengurang_jasa=meta.get("biaya_pengurang_jasa", 0),
                     is_jasa_katering=meta.get("is_jasa_katering", False),
+                    is_tarif_per_hari=meta.get("is_tarif_per_hari", cal_bp is not None),
+                    periode_kalender=cal_bp,
                 )
                 assert res.pph21_terutang == ref["expected_pph21"], case["id"]
                 checked += 1
@@ -417,7 +480,7 @@ class TestGoldenDatasetExactSynchronization:
                 assert actual_tax == ref["expected_pph21"], case["id"]
                 checked += 1
 
-        assert checked == 29
+        assert checked == 32
 
 
 class TestSchemasAndModularPrompts:

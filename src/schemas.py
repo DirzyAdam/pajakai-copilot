@@ -99,8 +99,40 @@ class ExtractedTaxParams(BaseModel):
     jumlah_hari_kerja: int | None = Field(
         default=None,
         description=(
-            "Jumlah hari kerja untuk Pegawai Tidak Tetap (mis. 5 hari borongan atau 20 hari kerja)."
+            "Jumlah hari kerja eksplisit (mis. 5 hari borongan atau 20 hari kerja). "
+            "Biarkan null bila harus dihitung Python dari periode_bulan & periode_tahun."
         ),
+    )
+    is_nominal_per_hari: bool = Field(
+        default=False,
+        description=(
+            "True jika gaji_bruto yang disebutkan pengguna adalah nominal per hari "
+            "(mis. Rp 210.000/hari), bukan total bulanan/proyek."
+        ),
+    )
+    periode_bulan: int | None = Field(
+        default=None,
+        description="Nomor bulan kalender (1-12, mis. 11 untuk November) jika disebut pengguna.",
+    )
+    periode_tahun: int | None = Field(
+        default=None,
+        description="Tahun kalender Masehi (mis. 2026) jika disebut pengguna atau konteks relatif.",
+    )
+    hari_kerja_per_minggu: int | None = Field(
+        default=None,
+        description="Jadwal jumlah hari kerja per minggu (1-7, mis. 5 untuk Senin-Jumat).",
+    )
+    hari_libur_mingguan: list[str] | None = Field(
+        default=None,
+        description="Daftar nama hari libur mingguan opsional (mis. ['Sabtu', 'Minggu']).",
+    )
+    jumlah_hari_tidak_masuk: int = Field(
+        default=0,
+        description="Jumlah hari cuti/izin/tidak masuk kerja tambahan dalam bulan tersebut (>= 0).",
+    )
+    potong_libur_nasional: bool = Field(
+        default=False,
+        description="True jika pengguna secara eksplisit meminta libur nasional ikut dipotong.",
     )
     biaya_pengurang_jasa: int = Field(
         default=0,
@@ -286,6 +318,24 @@ class DecemberReconciliationResult(BaseModel):
     dasar_hukum: str = "PMK 168/2023 Pasal 10, Pasal 15, Pasal 21 & Pasal 17 UU HPP"
 
 
+class WorkingDaysCalendarResult(BaseModel):
+    """Hasil deterministik perhitungan hari kerja kalender bulanan berbasis Python stdlib."""
+
+    tahun: int
+    bulan: int
+    nama_bulan: str
+    total_hari_kalender: int
+    hari_kerja_per_minggu: int
+    hari_libur_mingguan: list[str] = Field(default_factory=list)
+    rincian_akhir_pekan: dict[str, int] = Field(default_factory=dict)
+    katalog_libur_tersedia: bool = True
+    hari_libur_nasional_pada_hari_kerja: list[dict[str, str]] = Field(default_factory=list)
+    potong_libur_nasional: bool = False
+    jumlah_hari_tidak_masuk: int = 0
+    hari_kerja_efektif: int
+    catatan_kalender: str
+
+
 class NonPermanentDailyResult(BaseModel):
     """Hasil deterministik PPh 21 Pegawai Tidak Tetap tidak dibayar bulanan (TER Harian)."""
 
@@ -303,6 +353,7 @@ class NonPermanentDailyResult(BaseModel):
     pph21_total: int
     take_home_pay_per_hari: int
     take_home_pay_total: int
+    periode_kalender: WorkingDaysCalendarResult | None = None
     catatan_kepatuhan: str
     dasar_hukum: str = (
         "PP 58/2023 Pasal 2 & Lampiran huruf D; "
@@ -316,6 +367,9 @@ class NonEmployeeResult(BaseModel):
     calc_type: Literal["bukan_pegawai"] = "bukan_pegawai"
     subjek_pajak: Literal["bukan_pegawai"] = "bukan_pegawai"
     penghasilan_bruto: int
+    tarif_per_hari: int | None = None
+    jumlah_hari_kerja: int | None = None
+    periode_kalender: WorkingDaysCalendarResult | None = None
     biaya_pengurang_jasa: int = 0
     is_jasa_katering: bool = False
     bruto_dasar: int
@@ -324,6 +378,7 @@ class NonEmployeeResult(BaseModel):
     pph21_terutang: int
     tarif_efektif_persen: float
     take_home_pay_estimasi: int
+    catatan_klasifikasi_subjek: str | None = None
     catatan_kepatuhan: str
     dasar_hukum: str = (
         "PMK 168/2023 Pasal 12 ayat (3)-(4), Pasal 16 ayat (3), & Pasal 17 ayat (1) huruf a UU HPP"

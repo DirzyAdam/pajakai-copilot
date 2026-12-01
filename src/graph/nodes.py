@@ -24,6 +24,7 @@ from src.schemas import (
     ReflectionAudit,
     RouterDecision,
     TaxUserInput,
+    WorkingDaysCalendarResult,
 )
 from src.tools.calculators import (
     TaxValidationError,
@@ -32,6 +33,14 @@ from src.tools.calculators import (
     calculate_pph21_pegawai_tidak_tetap_harian,
     calculate_pph21_ter_monthly,
     evaluate_dtp_2026_eligibility,
+)
+from src.tools.calendar_utils import (
+    INDONESIAN_MONTH_ALIASES,
+    MAX_SUPPORTED_YEAR,
+    MIN_SUPPORTED_YEAR,
+    format_wib_reference_banner,
+    get_today_wib,
+    resolve_working_days_in_month,
 )
 from src.tools.fx_api import convert_to_idr
 
@@ -131,6 +140,43 @@ _AMBIGUOUS_LEPAS_FREELANCE_RE = re.compile(
     r"(?i)(?:pegawai|pekerja|tenaga\s+kerja)\s+lepas\s*(?:/|atau)\s*freelanc\w*"
     r"|freelanc\w*\s*(?:/|atau)\s*(?:pegawai|pekerja|tenaga\s+kerja)\s+lepas"
 )
+
+# Pola kalender & tarif harian deterministik (mencegah LLM menebak hari kerja / mengalikan)
+_DAILY_RATE_HINT_RE = re.compile(
+    r"(?i)(?:per\s+hari|/hari|/hr\b|dalam\s+sehari|sehari\b|upah\s+harian|gaji\s+harian)"
+)
+_EXPLICIT_DAILY_IDR_RE = re.compile(
+    r"(?i)(?:rp\.?\s*)?(\d{1,3}(?:\.\d{3})+|\d{4,9})\s*(?:rupiah|idr)?\s*"
+    r"(?:per\s+hari|/hari|/hr\b|dalam\s+sehari|sehari\b)"
+)
+_MONTH_YEAR_RE = re.compile(
+    r"(?i)\b(januari|jan|februari|pebruari|feb|maret|mar|april|apr|mei|may|juni|jun|"
+    r"juli|jul|agustus|agu|ags|aug|september|sept|sep|oktober|okt|oct|"
+    r"november|nopember|nov|desember|des|dec)\s+(20\d{2})\b"
+)
+_WORKDAYS_PER_WEEK_RE = re.compile(
+    r"(?i)\b([1-7])\s*hari\s*(?:kerja\s*)?(?:dalam\s+seminggu|per\s+minggu|seminggu|/minggu|/mgg)\b"
+)
+_ABSENCE_DAYS_RE = re.compile(
+    r"(?i)(?:tidak\s+masuk|absen|cuti|izin|libur\s+tambahan)\s*(?:selama\s+)?(\d{1,2})\s*hari\b"
+)
+_DEDUCT_HOLIDAY_RE = re.compile(
+    r"(?i)(?:potong|kurangi|termasuk\s+libur|ikut\s+libur|kecuali).{0,25}"
+    r"(?:tanggal\s+merah|libur\s+nasional)"
+)
+_NO_HOLIDAY_DEDUCT_RE = re.compile(
+    r"(?i)(?:tidak\s+pernah\s+libur|tanpa\s+potong\s+tanggal\s+merah|"
+    r"tetap\s+masuk\s+(?:saat\s+)?tanggal\s+merah)"
+)
+
+
+def _should_resolve_calendar(params: Any) -> bool:
+    """Tentukan apakah skema saat ini membutuhkan resolusi hari kerja kalender bulanan Python."""
+    if params is None or params.periode_bulan is None:
+        return False
+    if params.subjek_pajak == "pegawai_tetap":
+        return False
+    return bool(params.is_nominal_per_hari or params.skema_pembayaran == "harian")
 
 
 def _requires_ptkp(params: Any) -> bool:
@@ -240,6 +286,69 @@ def _enforce_router_guardrails(decision: RouterDecision, latest_user_msg: str) -
                     update={"extracted_params": params, "missing_fields": missing}
                 )
 
+        # Rescue deterministik parameter kalender & anti-perkalian LLM untuk upah/tarif harian
+        if params.subjek_pajak in ("bukan_pegawai", "pegawai_tidak_tetap"):
+            cal_updates: dict[str, Any] = {}
+            daily_hint = bool(_DAILY_RATE_HINT_RE.search(latest_user_msg))
+            if daily_hint and not params.is_nominal_per_hari:
+                cal_updates["is_nominal_per_hari"] = True
+
+            # Cegah LLM router mengalikan tarif harian x hari kerja sendiri di dalam kepala
+            m_daily = _EXPLICIT_DAILY_IDR_RE.search(latest_user_msg)
+            if m_daily and not decision.needs_fx_conversion:
+                parsed_daily = int(m_daily.group(1).replace(".", ""))
+                if parsed_daily > 0 and (
+                    params.gaji_bruto is None or int(params.gaji_bruto) != parsed_daily
+                ):
+                    cal_updates["gaji_bruto"] = parsed_daily
+                    cal_updates["is_nominal_per_hari"] = True
+
+            if params.periode_bulan is None or params.periode_tahun is None:
+                m_my = _MONTH_YEAR_RE.search(latest_user_msg)
+                if m_my and (
+                    params.is_nominal_per_hari
+                    or cal_updates.get("is_nominal_per_hari")
+                    or params.skema_pembayaran == "harian"
+                ):
+                    m_key = m_my.group(1).lower()
+                    if params.periode_bulan is None and m_key in INDONESIAN_MONTH_ALIASES:
+                        cal_updates["periode_bulan"] = INDONESIAN_MONTH_ALIASES[m_key]
+                    if params.periode_tahun is None:
+                        cal_updates["periode_tahun"] = int(m_my.group(2))
+
+            if params.hari_kerja_per_minggu is None:
+                m_wpw = _WORKDAYS_PER_WEEK_RE.search(latest_user_msg)
+                if m_wpw:
+                    cal_updates["hari_kerja_per_minggu"] = int(m_wpw.group(1))
+                elif re.search(
+                    r"(?i)kecuali\s+(?:hari\s+)?sabtu\s+(?:dan|&)\s+minggu", latest_user_msg
+                ):
+                    cal_updates["hari_kerja_per_minggu"] = 5
+                elif re.search(
+                    r"(?i)kecuali\s+(?:hari\s+)?minggu\b", latest_user_msg
+                ) and not re.search(r"(?i)sabtu", latest_user_msg):
+                    cal_updates["hari_kerja_per_minggu"] = 6
+
+            if params.jumlah_hari_tidak_masuk == 0:
+                m_abs = _ABSENCE_DAYS_RE.search(latest_user_msg)
+                if m_abs:
+                    cal_updates["jumlah_hari_tidak_masuk"] = int(m_abs.group(1))
+
+            if _NO_HOLIDAY_DEDUCT_RE.search(latest_user_msg):
+                cal_updates["potong_libur_nasional"] = False
+            elif _DEDUCT_HOLIDAY_RE.search(latest_user_msg):
+                cal_updates["potong_libur_nasional"] = True
+
+            if cal_updates:
+                if (
+                    params.subjek_pajak == "pegawai_tidak_tetap"
+                    and params.skema_pembayaran == "bulanan"
+                    and (params.is_nominal_per_hari or cal_updates.get("is_nominal_per_hari"))
+                ):
+                    cal_updates["skema_pembayaran"] = "harian"
+                params = params.model_copy(update=cal_updates)
+                decision = decision.model_copy(update={"extracted_params": params})
+
         if params.gaji_bruto is not None and params.gaji_bruto < 0:
             invalid.append(f"gaji_bruto negatif ({params.gaji_bruto})")
         if params.tunjangan_atau_thr < 0:
@@ -252,6 +361,23 @@ def _enforce_router_guardrails(decision: RouterDecision, latest_user_msg: str) -
             invalid.append(f"jumlah_bulan_bekerja harus 1-12 ({params.jumlah_bulan_bekerja})")
         if params.jumlah_hari_kerja is not None and params.jumlah_hari_kerja < 1:
             invalid.append(f"jumlah_hari_kerja minimal 1 ({params.jumlah_hari_kerja})")
+        if params.periode_bulan is not None and not (1 <= params.periode_bulan <= 12):
+            invalid.append(f"periode_bulan harus 1-12 ({params.periode_bulan})")
+        if params.periode_tahun is not None and not (
+            MIN_SUPPORTED_YEAR <= params.periode_tahun <= MAX_SUPPORTED_YEAR
+        ):
+            invalid.append(
+                f"periode_tahun harus {MIN_SUPPORTED_YEAR}-{MAX_SUPPORTED_YEAR} "
+                f"({params.periode_tahun})"
+            )
+        if params.hari_kerja_per_minggu is not None and not (
+            1 <= params.hari_kerja_per_minggu <= 7
+        ):
+            invalid.append(f"hari_kerja_per_minggu harus 1-7 ({params.hari_kerja_per_minggu})")
+        if params.jumlah_hari_tidak_masuk < 0:
+            invalid.append(
+                f"jumlah_hari_tidak_masuk tidak boleh negatif ({params.jumlah_hari_tidak_masuk})"
+            )
         if params.biaya_pengurang_jasa < 0:
             invalid.append(f"biaya_pengurang_jasa negatif ({params.biaya_pengurang_jasa})")
 
@@ -379,6 +505,7 @@ async def router_node(state: PajakAgentState, config: RunnableConfig) -> dict[st
         router_prompt = load_prompt("router")
         invoke_messages: list[AnyMessage] = [
             SystemMessage(content=router_prompt),
+            SystemMessage(content=format_wib_reference_banner()),
             *messages,
         ]
         raw_decision = await _ainvoke_with_cooldown(
@@ -765,6 +892,28 @@ async def code_delegation_node(state: PajakAgentState, config: RunnableConfig) -
         }
 
     try:
+        # Resolusi kalender hari kerja Python deterministik (0% tebakan kalender LLM)
+        calendar_res: WorkingDaysCalendarResult | None = None
+        if _should_resolve_calendar(params):
+            target_year = params.periode_tahun or get_today_wib().year
+            target_month = int(params.periode_bulan or 1)
+            try:
+                calendar_res = resolve_working_days_in_month(
+                    target_year,
+                    target_month,
+                    hari_kerja_per_minggu=params.hari_kerja_per_minggu or 5,
+                    hari_libur_mingguan=params.hari_libur_mingguan,
+                    jumlah_hari_tidak_masuk=params.jumlah_hari_tidak_masuk,
+                    potong_libur_nasional=params.potong_libur_nasional,
+                )
+            except ValueError as exc:
+                raise TaxValidationError(str(exc)) from exc
+            _emit_status(
+                "code_delegation_node",
+                f"Kalender Python ({calendar_res.nama_bulan} {calendar_res.tahun}): "
+                f"{calendar_res.hari_kerja_efektif} hari kerja efektif...",
+            )
+
         if decision.intent == "dtp_eligibility":
             if params.gaji_bruto is None or params.kode_klu is None:
                 raise TaxValidationError("Parameter DTP 2026 (penghasilan & KLU) belum lengkap.")
@@ -786,6 +935,11 @@ async def code_delegation_node(state: PajakAgentState, config: RunnableConfig) -
                 if params.subjek_pajak in ("pegawai_tetap", "pegawai_tidak_tetap", "bukan_pegawai")
                 else "pegawai_tetap"
             )
+            dtp_days = (
+                calendar_res.hari_kerja_efektif
+                if calendar_res is not None
+                else int(params.jumlah_hari_kerja or 1)
+            )
             dtp_res = await asyncio.to_thread(
                 evaluate_dtp_2026_eligibility,
                 bruto_tetap,
@@ -794,10 +948,14 @@ async def code_delegation_node(state: PajakAgentState, config: RunnableConfig) -
                 penghasilan_tidak_teratur=tidak_teratur,
                 subjek_pajak=dtp_subjek,
                 skema_pembayaran=params.skema_pembayaran,
-                jumlah_hari_kerja=int(params.jumlah_hari_kerja or 1),
-                is_upah_per_hari=(params.skema_pembayaran == "harian"),
+                jumlah_hari_kerja=dtp_days,
+                is_upah_per_hari=(
+                    params.skema_pembayaran == "harian" or params.is_nominal_per_hari
+                ),
             )
             result_dict = dtp_res.model_dump()
+            if calendar_res is not None:
+                result_dict["periode_kalender"] = calendar_res.model_dump()
 
         elif params.subjek_pajak == "bukan_pegawai":
             if params.gaji_bruto is None:
@@ -807,11 +965,29 @@ async def code_delegation_node(state: PajakAgentState, config: RunnableConfig) -
                 if decision.needs_fx_conversion and fx_info and fx_info.amount_idr is not None
                 else params.gaji_bruto
             )
+            is_daily_rate = bool(params.is_nominal_per_hari or params.skema_pembayaran == "harian")
+            effective_bp_days = (
+                calendar_res.hari_kerja_efektif
+                if calendar_res is not None
+                else params.jumlah_hari_kerja
+            )
+            include_nonperm_note = bool(
+                is_daily_rate
+                and (
+                    calendar_res is not None
+                    or params.hari_kerja_per_minggu is not None
+                    or (effective_bp_days is not None and effective_bp_days > 1)
+                )
+            )
             bp_res = await asyncio.to_thread(
                 calculate_pph21_bukan_pegawai,
                 bruto_jasa,
                 biaya_pengurang_jasa=params.biaya_pengurang_jasa,
                 is_jasa_katering=params.is_jasa_katering,
+                jumlah_hari_kerja=effective_bp_days,
+                is_tarif_per_hari=is_daily_rate,
+                periode_kalender=calendar_res,
+                sertakan_catatan_tidak_tetap=include_nonperm_note,
             )
             result_dict = bp_res.model_dump()
 
@@ -828,8 +1004,15 @@ async def code_delegation_node(state: PajakAgentState, config: RunnableConfig) -
             daily_res = await asyncio.to_thread(
                 calculate_pph21_pegawai_tidak_tetap_harian,
                 upah_idr,
-                jumlah_hari_kerja=int(params.jumlah_hari_kerja or 1),
-                is_upah_per_hari=(params.skema_pembayaran == "harian"),
+                jumlah_hari_kerja=(
+                    calendar_res.hari_kerja_efektif
+                    if calendar_res is not None
+                    else int(params.jumlah_hari_kerja or 1)
+                ),
+                is_upah_per_hari=(
+                    params.skema_pembayaran == "harian" or params.is_nominal_per_hari
+                ),
+                periode_kalender=calendar_res,
             )
             result_dict = daily_res.model_dump()
 
@@ -1066,6 +1249,40 @@ async def reflector_node(state: PajakAgentState, config: RunnableConfig) -> dict
             f"Nominal utama PPh 21 ({formatted_rp}) tidak tercantum dengan tepat pada draf jawaban."
         )
     math_issues.extend(_check_dtp_verdict_consistency(calc_result, draft))
+    if isinstance(calc_result, dict) and isinstance(calc_result.get("periode_kalender"), dict):
+        cal_info = calc_result["periode_kalender"]
+        eff_days = int(cal_info.get("hari_kerja_efektif", 0))
+        if eff_days > 0 and str(eff_days) not in draft:
+            math_issues.append(
+                f"Jumlah hari kerja kalender ({eff_days} hari) belum tercantum pada draf jawaban."
+            )
+        total_bruto_val = calc_result.get("penghasilan_bruto")
+        if total_bruto_val is None:
+            total_bruto_val = calc_result.get("total_bruto")
+        if total_bruto_val is not None and not _number_appears_in_text(
+            int(total_bruto_val), draft
+        ):
+            bruto_rp = f"Rp {abs(int(total_bruto_val)):,}".replace(",", ".")
+            math_issues.append(
+                f"Total penghasilan bruto bulanan ({bruto_rp}) belum tercantum tepat pada draf."
+            )
+        thp_val = calc_result.get("take_home_pay_estimasi")
+        if thp_val is None:
+            thp_val = calc_result.get("take_home_pay_total")
+        if thp_val is not None and not _number_appears_in_text(int(thp_val), draft):
+            thp_rp = f"Rp {abs(int(thp_val)):,}".replace(",", ".")
+            math_issues.append(
+                f"Estimasi gaji bersih / take-home pay ({thp_rp}) belum tercantum tepat pada draf."
+            )
+    if (
+        isinstance(calc_result, dict)
+        and calc_result.get("catatan_klasifikasi_subjek")
+        and "pegawai tidak tetap" not in draft.lower()
+    ):
+        math_issues.append(
+            "Cantumkan penjelasan gamblang perbandingan Bukan Pegawai vs Pegawai Tidak Tetap "
+            "sesuai field catatan_klasifikasi_subjek pada calculation_result."
+        )
     configurable = (config or {}).get("configurable", {})
     has_injected_mock = configurable.get("strong_llm") is not None
     cit_issues = [] if has_injected_mock else _check_required_calc_citations(calc_result, draft)
