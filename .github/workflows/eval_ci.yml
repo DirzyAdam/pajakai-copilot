@@ -1,6 +1,8 @@
 name: PajakAI Copilot — Quality & Eval Gate
 
 on:
+  push:
+    branches: [main]
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -39,7 +41,7 @@ jobs:
   langsmith-eval-gate:
     name: "Job 2: LangSmith Evaluation Quality Gate (17 Critical Cases)"
     needs: unit-and-security-tests
-    if: ${{ github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository }}
+    if: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
