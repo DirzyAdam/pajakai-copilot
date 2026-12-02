@@ -604,3 +604,47 @@ class TestLangGraphEndToEndMocked:
                 assert calc2["penghasilan_bruto"] == 3_990_000
                 assert calc2["pph21_terutang"] == 99_750
                 assert calc2["take_home_pay_estimasi"] == 3_890_250
+
+    async def test_explicit_workdays_count_rescued_when_router_returns_none(self) -> None:
+        # Regresi hp-20: bila pengguna menulis 'bekerja 20 hari dengan upah harian Rp 500.000/hari'
+        # tanpa bulan kalender dan router LLM mengembalikan jumlah_hari_kerja=None, guardrail wajib
+        # menyelamatkan jumlah_hari_kerja=20 sehingga PPh 21 total = Rp 50.000 (bukan Rp 2.500).
+        router_missing_days = RouterDecision(
+            intent="tax_calculation",
+            extracted_params=ExtractedTaxParams(
+                subjek_pajak="pegawai_tidak_tetap",
+                skema_pembayaran="harian",
+                gaji_bruto=500_000,
+                is_nominal_per_hari=True,
+                jumlah_hari_kerja=None,
+            ),
+        )
+        audit_ok = ReflectionAudit(
+            is_approved=True, math_consistent=True, citations_grounded=True, revision_feedback=None
+        )
+        fake_llm = FakeChatModel(
+            text_responses=[
+                "PPh 21 harian Rp 2.500/hari, total 20 hari Rp 50.000 (PP 58/2023 & PMK 168/2023)."
+            ],
+            structured_map={
+                RouterDecision: [router_missing_days],
+                ReflectionAudit: [audit_ok],
+            },
+        )
+        mock_docs = [
+            {"citation": "[PP 58/2023 | Lampiran D | hlm. 25]", "content": "TER Harian 0,5%"}
+        ]
+        with patch("src.graph.nodes.retrieve_legal_docs", return_value=mock_docs):
+            async with open_checkpointer(use_postgres=False, sqlite_path=":memory:") as cp:
+                graph = build_pajak_graph(checkpointer=cp, enable_reflection=True)
+                st = await run_agent_turn(
+                    graph,
+                    "Saya Pegawai Tidak Tetap bekerja 20 hari dengan upah harian Rp 500.000 per "
+                    "hari. Berapa potongan PPh 21 per hari dan total selama 20 hari?",
+                    thread_id="t-hp20-rescue",
+                    extra_configurable={"fast_llm": fake_llm, "strong_llm": fake_llm},
+                )
+        calc = st["calculation_result"]
+        assert calc["jumlah_hari_kerja"] == 20
+        assert calc["pph21_per_hari"] == 2_500
+        assert calc["pph21_total"] == 50_000

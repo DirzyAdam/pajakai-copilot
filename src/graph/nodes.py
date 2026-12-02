@@ -160,6 +160,11 @@ _WORKDAYS_PER_WEEK_RE = re.compile(
 _ABSENCE_DAYS_RE = re.compile(
     r"(?i)(?:tidak\s+masuk|absen|cuti|izin|libur\s+tambahan)\s*(?:selama\s+)?(\d{1,2})\s*hari\b"
 )
+_EXPLICIT_WORKDAYS_COUNT_RE = re.compile(
+    r"(?i)(?:(?:bekerja|selama|untuk(?:\s+pekerjaan)?(?:\s+selama)?)\s+(?:total\s+)?(\d{1,3})"
+    r"\s*hari(?:\s+kerja)?\b|\b(\d{1,3})\s*hari\s+kerja\b)"
+    r"(?!\s*(?:dalam\s+seminggu|per\s+minggu|seminggu|/minggu|/mgg))"
+)
 _DEDUCT_HOLIDAY_RE = re.compile(
     r"(?i)(?:potong|kurangi|termasuk\s+libur|ikut\s+libur|kecuali).{0,25}"
     r"(?:tanggal\s+merah|libur\s+nasional)"
@@ -329,10 +334,23 @@ def _enforce_router_guardrails(decision: RouterDecision, latest_user_msg: str) -
                 ) and not re.search(r"(?i)sabtu", latest_user_msg):
                     cal_updates["hari_kerja_per_minggu"] = 6
 
-            if params.jumlah_hari_tidak_masuk == 0:
-                m_abs = _ABSENCE_DAYS_RE.search(latest_user_msg)
-                if m_abs:
-                    cal_updates["jumlah_hari_tidak_masuk"] = int(m_abs.group(1))
+            m_abs = _ABSENCE_DAYS_RE.search(latest_user_msg)
+            if params.jumlah_hari_tidak_masuk == 0 and m_abs:
+                cal_updates["jumlah_hari_tidak_masuk"] = int(m_abs.group(1))
+
+            # Rescue jumlah_hari_kerja eksplisit (mis. "bekerja 20 hari", "untuk 10 hari kerja")
+            # bila pengguna TIDAK menyebut bulan/tahun kalender
+            effective_bulan = cal_updates.get("periode_bulan", params.periode_bulan)
+            if (
+                effective_bulan is None
+                and not m_abs
+                and (params.jumlah_hari_kerja is None or params.jumlah_hari_kerja == 1)
+            ):
+                m_days = _EXPLICIT_WORKDAYS_COUNT_RE.search(latest_user_msg)
+                if m_days:
+                    parsed_days = int(m_days.group(1) or m_days.group(2))
+                    if parsed_days >= 1 and params.jumlah_hari_kerja != parsed_days:
+                        cal_updates["jumlah_hari_kerja"] = parsed_days
 
             if _NO_HOLIDAY_DEDUCT_RE.search(latest_user_msg):
                 cal_updates["potong_libur_nasional"] = False

@@ -29,7 +29,7 @@ from evals.evaluators import (  # noqa: E402
     sql_safety_check,
 )
 from evals.seed_langsmith import DATASET_NAME  # noqa: E402
-from src.config import build_chat_model, get_settings  # noqa: E402
+from src.config import build_chat_model, get_settings, get_strong_llm  # noqa: E402
 from src.graph.nodes import extract_message_text  # noqa: E402
 from src.graph.observability import get_langsmith_client  # noqa: E402
 from src.graph.workflow import build_pajak_graph, open_checkpointer, run_agent_turn  # noqa: E402
@@ -232,11 +232,7 @@ async def run_single_experiment(
         routing_and_trajectory_evaluator,
     ]
     if not skip_judge:
-        judge_llm = build_chat_model(
-            settings.strong_model_primary,
-            max_retries=0,
-            settings=settings,
-        )
+        judge_llm = get_strong_llm(settings=settings)
         evaluators.append(build_groundedness_evaluator(judge_llm=judge_llm))
         evaluators.append(build_helpfulness_evaluator(judge_llm=judge_llm))
 
@@ -360,13 +356,21 @@ async def _async_main(args: argparse.Namespace) -> None:
     }
 
     for key in keys_to_run:
-        experiments[key] = await run_single_experiment(
+        new_summary = await run_single_experiment(
             key,
             subset=args.subset,
             max_concurrency=args.max_concurrency,
             skip_judge=args.skip_judge,
             resume_from=args.resume_from if len(keys_to_run) == 1 else None,
         )
+        # Cegah penimpaan artefak benchmark bersih bila terjadi gangguan API masif (mis. 403/429)
+        route_acc = new_summary["metrics"].get("routing_trajectory_accuracy", 0.0)
+        if key != "baseline" and route_acc < 0.5:
+            raise RuntimeError(
+                f"Eksperimen '{key}' dibatalkan sebelum menimpa {RESULTS_PATH} karena tingkat "
+                f"kegagalan API/routing ekstrem (routing_trajectory_accuracy={route_acc})."
+            )
+        experiments[key] = new_summary
         payload["updated_at_epoch"] = int(time.time())
         RESULTS_PATH.write_text(
             json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8"

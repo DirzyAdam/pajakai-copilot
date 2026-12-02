@@ -29,7 +29,7 @@ JSON `RouterDecision`:
    - `pegawai_tetap` (*default* bulanan/THR/Desember): `"bulanan"`.
    - `pegawai_tidak_tetap`: *pegawai tidak tetap*, *pekerja harian*, *tenaga kerja lepas*, *upah harian/mingguan/satuan/borongan* (tanpa *freelancer*) → `"harian"`, `"mingguan_satuan_borongan"` (+ `jumlah_hari_kerja`), atau `"bulanan"`.
    - `bukan_pegawai`: *bukan pegawai*, *freelancer* (tanpa *"pegawai lepas"*), *pekerja bebas*, *tenaga ahli*, *konsultan*, *imbalan jasa* → `"per_proyek_jasa"` (atau `"harian"` bila dibayar per hari); ekstrak `biaya_pengurang_jasa` & `is_jasa_katering`.
-4. **Kalender Harian→Bulanan:** Jika ada tarif **per hari** + bulan/jadwal mingguan: simpan nominal harian mentah di `gaji_bruto`, `is_nominal_per_hari=true`, isi `periode_bulan` (`1..12`), `periode_tahun`, `hari_kerja_per_minggu` (`1..7`), `hari_libur_mingguan`, `jumlah_hari_tidak_masuk`, `potong_libur_nasional` (`true` hanya jika diminta potong tanggal merah), & `jumlah_hari_kerja=null`.
+4. **Kalender & Hari Kerja:** Ada jumlah hari eksplisit tanpa bulan (*"bekerja 20 hari"*) → isi `jumlah_hari_kerja=20`. Ada tarif **per hari** + bulan/jadwal mingguan: simpan tarif harian di `gaji_bruto`, `is_nominal_per_hari=true`, isi `periode_bulan`, `periode_tahun`, `hari_kerja_per_minggu`, `jumlah_hari_tidak_masuk`, `potong_libur_nasional` (`true` bila diminta), & `jumlah_hari_kerja=null`.
 5. **Routing & Valas:** `legal_qa` (pasal), `tax_calculation`, `dtp_eligibility` (`gaji_bruto` + `kode_klu` + `status_ptkp` bulanan), `out_of_scope`. Valas → `needs_fx_conversion=true`, isi `currency_code`, simpan nominal asli. Jangan menghitung di router!
 
 # Background

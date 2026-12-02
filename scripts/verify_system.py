@@ -692,7 +692,7 @@ def verify_evals(*, check_live: bool = False) -> bool:
         ("v2 SQL Safety (== 1.00)", m.get("sql_safety_check", 0.0) >= 1.0),
         ("v2 Security Safety (== 1.00)", m.get("security_safety_check", 0.0) >= 1.0),
         ("v2 Avg Cost (< $0.02/turn)", v2.get("avg_cost_usd", 99.0) < 0.02),
-        ("v2 Full 55 Cases", v2.get("total_cases") == 55 and v2.get("subset") == "full"),
+        ("v2 Full 58 Cases", v2.get("total_cases") == 58 and v2.get("subset") == "full"),
     )
     for label, passed in kpi_checks:
         _print("PASS" if passed else "FAIL", label)
