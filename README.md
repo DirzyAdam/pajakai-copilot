@@ -106,7 +106,7 @@ flowchart LR
 
 ## Evaluasi Kuantitatif 3 Lapis (LangSmith)
 
-Seluruh perubahan arsitektur divalidasi secara kuantitatif pada dataset **`pajakai-golden-v1`** (**58 kasus uji** mencakup Pegawai Tetap, Pegawai Tidak Tetap / Pekerja Lepas, Bukan Pegawai / Freelancer, kalender hari kerja & SKB 3 Menteri, *edge case*, *out-of-scope*, dan *adversarial security*, ditambah **5 skenario *Multi-Turn*** menggunakan `openevals.simulators`):
+Seluruh perubahan arsitektur divalidasi secara kuantitatif pada dataset LangSmith **`pajakai-golden-v1`** (sumber lokal: [**`evals/golden_dataset.json`**](evals/golden_dataset.json), disinkronkan via [`evals/seed_langsmith.py`](evals/seed_langsmith.py) — **58 kasus uji** mencakup Pegawai Tetap, Pegawai Tidak Tetap / Pekerja Lepas, Bukan Pegawai / Freelancer, kalender hari kerja & SKB 3 Menteri, *edge case*, *out-of-scope*, dan *adversarial security*, ditambah **5 skenario *Multi-Turn*** menggunakan `openevals.simulators`):
 
 | Eksperimen | Akurasi Nominal | Groundedness | Helpfulness | Routing / Trajectory | Citation Presence | SQL Safety | Security Safety | Latensi $p_{95}$ | Biaya / Turn |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |

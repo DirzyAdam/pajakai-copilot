@@ -84,6 +84,13 @@ def seed_langsmith_dataset(*, dry_run: bool = False) -> dict[str, Any]:
 
     if client.has_dataset(dataset_name=DATASET_NAME):
         dataset = client.read_dataset(dataset_name=DATASET_NAME)
+        if (dataset.description or "").strip() != DATASET_DESCRIPTION.strip():
+            patch_resp = client.request_with_retries(
+                "PATCH",
+                f"/datasets/{dataset.id}",
+                request_kwargs={"json": {"description": DATASET_DESCRIPTION}},
+            )
+            patch_resp.raise_for_status()
         action = "updated"
     else:
         dataset = client.create_dataset(
