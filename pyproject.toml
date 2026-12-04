@@ -1,7 +1,7 @@
 [project]
 name = "pajakai-copilot"
-version = "1.0.0"
-description = "Agentic AI Assistant untuk simulasi dan verifikasi PPh 21 Indonesia (PP 58/2023, PMK 168/2023, PMK 105/2025)"
+version = "1.2.0"
+description = "Agentic AI Assistant & Remote MCP Server untuk simulasi dan verifikasi PPh 21 Orang Pribadi Indonesia — Pegawai Tetap, Tidak Tetap, & Freelancer (PP 58/2023, PMK 168/2023, PMK 105/2025)"
 readme = "README.md"
 license = { text = "MIT" }
 authors = [{ name = "Dirzy Adam" }]

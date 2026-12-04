@@ -3,7 +3,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    image: pajakai-copilot:1.0.0
+    image: pajakai-copilot:1.2.0
     container_name: pajakai-copilot
     ports:
       - "${PORT:-8000}:8000"

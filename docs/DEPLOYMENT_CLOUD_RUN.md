@@ -18,17 +18,17 @@ Dokumen ini memandu *deployment* **PajakAI Copilot** ke **Google Cloud Run** (**
    ```
    Pastikan muncul: `[PASS] Migrasi Neon Postgres berhasil! pgvector=v..., tabel terverifikasi: ['checkpoint_blobs', 'checkpoint_migrations', 'checkpoint_writes', 'checkpoints', 'legal_chunks']`.
    *(Untuk mengisi ulang atau memperbarui pasal regulasi PDF baru ke tabel `legal_chunks` Neon `pgvector` tanpa rebuild Docker, jalankan `uv run python -m src.rag.ingest_pdfs --push-pgvector`.)*
-2. **Pastikan Kode Terbaru Sudah di-Push ke GitHub `origin/main`** dan GitHub Actions **Job 1 + Job 2 hijau**.
+2. **Pastikan Kode Terbaru Sudah di-Push ke GitHub `origin/main`** dan GitHub Actions **Job 1** (`push` ke `main`) serta **Job 2** (`pull_request`/`workflow_dispatch`) hijau.
 3. **Buat *Dedicated Service Account* Berprinsip *Least Privilege* (`pajakai-copilot-runner`):**
    *(Menghindari penggunaan default Compute Engine SA yang haknya terlalu luas sekaligus mencegah galat `iam.serviceAccounts.actAs` saat submit form Cloud Run.)*
-   - Buka [Google Cloud Console $\to$ IAM & Admin $\to$ Service Accounts](https://console.cloud.google.com/iam-admin/serviceaccounts) $\to$ klik **+ Create service account**.
-   - **Service account name:** `pajakai-copilot-runner` $\to$ **Create and continue**.
+   - Buka [Google Cloud Console → IAM & Admin → Service Accounts](https://console.cloud.google.com/iam-admin/serviceaccounts) → klik **+ Create service account**.
+   - **Service account name:** `pajakai-copilot-runner` → **Create and continue**.
    - **Permissions (Optional):**
-     - Jika menyimpan 4 kunci di **Secret Manager** $\to$ tambahkan 1 peran saja: **`Secret Manager Secret Accessor`**.
-     - Jika menaruh 4 kunci di *Environment variables* biasa $\to$ **biarkan kosong** (*zero-privilege*).
+     - Jika menyimpan 4 kunci di **Secret Manager** → tambahkan 1 peran saja: **`Secret Manager Secret Accessor`**.
+     - Jika menaruh 4 kunci di *Environment variables* biasa → **biarkan kosong** (*zero-privilege*).
    - **Principals with access:**
      - **Service account users role:** isi **alamat email Google Anda** *(memberikan izin `iam.serviceAccounts.actAs`)*.
-     - **Service account admins role:** biarkan kosong $\to$ klik **Done**.
+     - **Service account admins role:** biarkan kosong → klik **Done**.
 4. **Pilih Region Tier 1 Always-Free (`asia-east1` Taiwan atau `us-central1`):**
    - Kuota gratis bulanan Google Cloud Run (**180.000 vCPU-detik**, **360.000 GiB-detik**, dan **2.000.000 permintaan/bulan**) berlaku pada **region Tier 1** (`asia-east1` Taiwan, `us-central1` Iowa, `us-east1`, `europe-west1`).
    - Region `asia-southeast1` (Singapura) termasuk **Tier 2** (tidak memanfaatkan kuota gratis Tier 1 secara optimal). Gunakan **`asia-east1` (Taiwan)** untuk biaya **\$0/bulan** yang tetap responsif dari Indonesia (~40–60 ms).
@@ -37,10 +37,10 @@ Dokumen ini memandu *deployment* **PajakAI Copilot** ke **Google Cloud Run** (**
 
 ## Opsi A (Termudah — Tanpa Install CLI): Deploy via Google Cloud Console & GitHub
 
-1. Buka [Google Cloud Console $\to$ Cloud Run](https://console.cloud.google.com/run) $\to$ pastikan *Project* GCP khusus portofolio Anda aktif (aktifkan API **Cloud Run**, **Cloud Build**, dan **Artifact Registry** bila diminta).
-2. Klik **Deploy container** $\to$ pilih **Service**.
-3. Pilih **Continuously deploy from a repository (source or function)** $\to$ klik **Set up with Cloud Build**:
-   - **Repository provider:** GitHub $\to$ pilih `DirzyAdam/pajakai-copilot`.
+1. Buka [Google Cloud Console → Cloud Run](https://console.cloud.google.com/run) → pastikan *Project* GCP khusus portofolio Anda aktif (aktifkan API **Cloud Run**, **Cloud Build**, dan **Artifact Registry** bila diminta).
+2. Klik **Deploy container** → pilih **Service**.
+3. Pilih **Continuously deploy from a repository (source or function)** → klik **Set up with Cloud Build**:
+   - **Repository provider:** GitHub → pilih `DirzyAdam/pajakai-copilot`.
    - **Branch:** `^main$`
    - **Build Type:** **Dockerfile** (Source location: `/Dockerfile`).
 4. **Konfigurasi Dasar Service:**
@@ -78,7 +78,7 @@ Dokumen ini memandu *deployment* **PajakAI Copilot** ke **Google Cloud Run** (**
        - `GROQ_API_KEY` *(dari Groq Developer Free Tier)*
        - `LANGSMITH_API_KEY` *(dari LangSmith)*
        - `DATABASE_URL` *(URI **pooled** Neon mengandung `-pooler`, bukan `DATABASE_DIRECT_URL`, tanpa tanda kutip)*
-   - **Container(s) — Health checks (Add health check $\to$ Startup probe HTTP):**
+   - **Container(s) — Health checks (Add health check → Startup probe HTTP):**
      - **Path:** **`/health`** | **Port:** **`8000`**
      - **Initial delay:** `10` detik | **Period:** `10` detik | **Timeout:** `5` detik | **Failure threshold:** `6`
      - *(Gunakan `/health` agar konsisten antara probe internal dan akses publik; Google Frontend Cloud Run mereservasi `/healthz` pada trafik eksternal `*.run.app` sehingga mengembalikan 404 sebelum mencapai kontainer, sementara `/healthz` tetap tersedia sebagai alias internal/lokal. Cukup aktifkan **Startup probe** saja tanpa Liveness probe berkala agar Neon Free Postgres hemat compute hours saat idle.)*
@@ -146,7 +146,7 @@ Karena **Google Cloud Billing Budget Alert bersifat pasif** (hanya mengirim emai
 
 ### Lapis 4 — GCP Budget Alert (\$1/bulan) + Opsional Automated Billing Kill-Switch
 1. **Pasang Budget Alert Wajib (\$1/bulan):**
-   - Buka [Google Cloud Console $\to$ Billing $\to$ Budgets & alerts](https://console.cloud.google.com/billing/budgets) $\to$ **Create Budget** $\to$ `pajakai-copilot-free-guard` $\to$ *Target amount* **\$1** dengan ambang **50%, 90%, 100%**.
+   - Buka [Google Cloud Console → Billing → Budgets & alerts](https://console.cloud.google.com/billing/budgets) → **Create Budget** → `pajakai-copilot-free-guard` → *Target amount* **\$1** dengan ambang **50%, 90%, 100%**.
 2. **Automated Kill-Switch (Sangat Disarankan untuk Demo Publik 24/7):**
    - Gunakan **Project GCP terpisah khusus demo** agar tidak mengganggu layanan lain.
    - Centang **Connect a Pub/Sub topic to this budget** pada layar Budget Alert di atas (mis. topik `billing-alerts`).
@@ -160,7 +160,7 @@ Karena **Google Cloud Billing Budget Alert bersifat pasif** (hanya mengirim emai
 Setelah URL publik Cloud Run aktif, jalankan *smoke test* produksi penuh dari terminal lokal Anda:
 
 ```powershell
-# 1. Uji /health (postgres=ok), /docs, /, MCP 4 tools, dan multi-turn + redaksi NIK
+# 1. Uji /health (postgres=ok), /docs, /, MCP 6 tools, dan multi-turn + redaksi NIK
 uv run python scripts/smoke_test_deployment.py `
   --base-url https://pajakai-copilot-708194695936.asia-east1.run.app `
   --expect-postgres `
@@ -174,6 +174,6 @@ uv run python scripts/smoke_test_deployment.py `
   --test-rate-limit
 ```
 
-Terakhir, buka dasbor **LangSmith $\to$ Project `pajakai-copilot-prod`** dan pastikan:
+Terakhir, buka dasbor **LangSmith → Project `pajakai-copilot-prod`** dan pastikan:
 1. Setiap giliran tercatat sebagai 1 *trace* lengkap.
 2. Nomor NIK sintetis `3201012345670001` pada uji di atas otomatis teredaksi menjadi **`[REDACTED_NIK]`**.

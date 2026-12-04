@@ -158,7 +158,7 @@ class TestContainerHardeningAndMigrationConfig:
     def test_docker_compose_production_parity(self) -> None:
         compose_path: Path = PROJECT_ROOT / "docker-compose.yml"
         compose_text = compose_path.read_text(encoding="utf-8")
-        assert "image: pajakai-copilot:1.0.0" in compose_text
+        assert "image: pajakai-copilot:1.2.0" in compose_text
         assert "APP_ENV: production" in compose_text
         assert 'TRUST_PROXY_HEADERS: "true"' in compose_text
         assert "mem_limit: 1g" in compose_text

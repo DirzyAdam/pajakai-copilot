@@ -291,7 +291,7 @@ def create_app(
 
     app = FastAPI(
         title="PajakAI Copilot API",
-        version="1.0.0",
+        version="1.2.0",
         description=(
             "REST & SSE API untuk simulasi dan verifikasi PPh 21 Orang Pribadi Indonesia "
             "(Pegawai Tetap, Pegawai Tidak Tetap / Pekerja Lepas, & Bukan Pegawai / Freelancer "

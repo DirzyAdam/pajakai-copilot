@@ -11,7 +11,7 @@
 [![Tests](https://img.shields.io/badge/Tests-166_Passed-10B981)](tests/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-2563EB.svg)](LICENSE)
 
-[**🚀 Live Demo (Cloud Run)**](https://pajakai-copilot-708194695936.asia-east1.run.app) · [**📄 Swagger API Docs (`/docs`)**](https://pajakai-copilot-708194695936.asia-east1.run.app/docs) · [**🎬 Video Walkthrough (2 Menit)**](#demo-visual--inspeksi-trace-langsmith) · [**🔍 LangSmith Public Traces**](#evaluasi-kuantitatif-3-lapis-langsmith) · [**📐 Architecture Decisions**](DECISIONS.md)
+[**🚀 Live Demo (Cloud Run)**](https://pajakai-copilot-708194695936.asia-east1.run.app) · [**📄 Swagger API Docs (`/docs`)**](https://pajakai-copilot-708194695936.asia-east1.run.app/docs) · [**🔌 Remote MCP (6 Tools)**](#integrasi-remote-mcp-server-cursor--claude-desktop) · [**🔍 LangSmith Public Traces**](#evaluasi-kuantitatif-3-lapis-langsmith) · [**📐 Architecture Decisions**](DECISIONS.md)
 
 | Akurasi Nominal (`58 Kasus`) | Groundedness & Routing/Safety | Persistensi Multi-Turn | Rata-rata Biaya / Turn | Automated Test Gate | Biaya Hosting Cloud |
 | :---: | :---: | :---: | :---: | :---: | :---: |
@@ -21,17 +21,17 @@
 
 ---
 
-## Demo Visual & Inspeksi Trace LangSmith
+## Demo Visual & Tur Mandiri (Tanpa Login)
 
-> **Alur pada Demo:** Klik kartu *Starter Prompt* (**Simulasi TER + THR**) → *accordion* progres penalaran LangGraph (*Router* → *Parallel RAG & SQL* → *Code Delegation Python* → *Audit Refleksi*) → jawaban akhir bersitasi pasal & persamaan KaTeX → Tab 2 **Kalkulator Cepat (\$0 LLM)** dengan Kartu Slip Pajak Fintech dan Cek Insentif DTP 2026.
+> **Alur pada Demo (`v1.2.0`):** Klik kartu *Starter Prompt* (**Simulasi TER + THR**) → *streaming* penalaran LangGraph (*Router* → *Parallel RAG & SQL* → *Code Delegation Python* → *Audit Refleksi*) → jawaban akhir `Rp 1.800.000` bersitasi pasal → Tab 2 **Kalkulator Cepat (\$0 LLM · 4 Sub-Tab)** lengkap dengan Cek Insentif DTP 2026 serta **Sub-Tab 4 Pekerja Lepas & Freelancer + Kalender Hari Kerja Deterministik (SKB 3 Menteri)**.
 
-![Demo PajakAI Copilot — Streaming LangGraph & Kalkulator Cepat](docs/assets/demo-pajakai.gif)
+![Demo PajakAI Copilot v1.2.0 — Streaming LangGraph, Kalkulator 4 Sub-Tab, & Kalender SKB 3 Menteri](docs/assets/demo-pajakai.gif)
 
-| Tab 1 — Konsultasi AI Streaming & Riwayat Privat | Tab 2 — Kalkulator Cepat (\$0 LLM) & Slip Pajak |
-| :---: | :---: |
-| ![Tab 1 AI Chat & LangGraph Accordion](docs/assets/ui-chat-preview.png) | ![Tab 2 Kalkulator Cepat Fintech Tax Slip](docs/assets/ui-calculator-preview.png) |
+| Tab 1 — Konsultasi AI Streaming & Sitasi Pasal | Tab 2 — Kalkulator Cepat (\$0 LLM · 4 Sub-Tab) | Sub-Tab 4 — Freelancer & Kalender SKB 3 Menteri |
+| :---: | :---: | :---: |
+| ![Tab 1 AI Chat & LangGraph Streaming](docs/assets/ui-chat-preview.png) | ![Tab 2 Kalkulator Cepat 4 Sub-Tab](docs/assets/ui-calculator-preview.png) | ![Sub-Tab 4 Freelancer & Kalender SKB 3 Menteri](docs/assets/ui-freelancer-calendar-preview.png) |
 
-> **🎬 Video Walkthrough (2 Menit):** Naskah *walkthrough* sedang difinalisasi — untuk saat ini Anda dapat langsung mencoba [**Live Demo Cloud Run**](https://pajakai-copilot-708194695936.asia-east1.run.app) atau menginspeksi *execution tree* nyata tanpa login pada [**2 LangSmith Public Traces**](#evaluasi-kuantitatif-3-lapis-langsmith) di bawah.
+> **⚡ Tur Mandiri 60 Detik (Tanpa Login):** Coba 1-klik *Starter Prompts* & 4 Kalkulator Cepat di [**Live Demo Cloud Run**](https://pajakai-copilot-708194695936.asia-east1.run.app), inspeksi *execution tree* nyata pada [**2 LangSmith Public Traces**](#evaluasi-kuantitatif-3-lapis-langsmith), atau uji endpoint REST/SSE di [**Swagger `/docs`**](https://pajakai-copilot-708194695936.asia-east1.run.app/docs).
 
 ---
 
@@ -115,7 +115,7 @@ Seluruh perubahan arsitektur divalidasi secara kuantitatif pada dataset **`pajak
 | **`v2-full-langgraph-reflection` *(58 kasus)*** | **100,00%** | **100,00%** | **99,05%** | **100,00%** | **100,00%** | **100,00%** | **100,00%** | **42,06s** | **\$0,00100** |
 
 - **Simulasi Multi-Turn (`openevals.simulators` + checkpointer):** **`5/5 PASS (100%)`** (`mt-01` s.d. `mt-05`).
-- **CI/CD Quality Gate ([.github/workflows/eval_ci.yml](.github/workflows/eval_ci.yml)):** Job 1 (`ruff` + **166 tes otomatis**, \$0 LLM) & Job 2 (LangSmith 17 kasus kritis) berjalan otomatis pada *Pull Request* ke `main`.
+- **CI/CD Quality Gate ([.github/workflows/eval_ci.yml](.github/workflows/eval_ci.yml)):** Job 1 (`ruff` + **166 tes otomatis**, \$0 LLM) berjalan otomatis pada setiap `push` & *Pull Request* ke `main`; Job 2 (LangSmith 17 kasus kritis) berjalan otomatis pada *Pull Request* & `workflow_dispatch`.
 
 ### Inspeksi *Public Trace* LangSmith (Kasus Sintetis — Tanpa Login)
 
@@ -141,7 +141,7 @@ Klik tautan berikut untuk melihat *execution tree* penuh (input, *parallel fan-o
 | :--- | :--- |
 | **Orkestrasi Agentic** | LangGraph `StateGraph` (*Router* + *Parallel Fan-Out* + *Code Delegation* `Decimal` + *Hybrid Reflection*) dengan *Hybrid Model Routing* (Google Gemini primary + Groq *cross-provider fallback*) |
 | **Hybrid RAG & Regulasi** | **Structured RAG:** SQLite *read-only* 3 lapis `sqlglot` (`data/pajak.db`: 8 PTKP, 125 TER Bulanan A/B/C, 2 TER Harian D, 5 Pasal 17, 133 KLU DTP 2026) · **Semantic + Lexical RAG:** **Unified Neon PostgreSQL (`pgvector` HNSW 768-dim + `tsvector` GIN Hybrid RRF)** dengan stemmer Bahasa Indonesia **`PySastrawi`**, *TTL result cache* 5 menit, & *fallback* FTS-only saat 429 (BM25 lokal offline via `data/legal_chunks.json` untuk CI \$0) |
-| **Antarmuka & Protokol** | FastAPI (`/health`, `/docs`, `/api/v1/chat` JSON/SSE) + Gradio 6.32 UI Fintech (*streaming v2*, KaTeX math, Riwayat Chat privat `gr.BrowserState`, 4 Sub-Tab Kalkulator Cepat `\$0 LLM`) + Remote MCP Server 6 *tools* (`/gradio_api/mcp/`) |
+| **Antarmuka & Protokol** | FastAPI (`/health`, `/docs`, `/api/v1/chat` JSON/SSE) + Gradio 6.32 UI Fintech (*streaming v2*, KaTeX math, Riwayat Chat privat `gr.BrowserState`, 4 Sub-Tab Kalkulator Cepat `$0 LLM`) + Remote MCP Server 6 *tools* (`/gradio_api/mcp/`) |
 | **Persistensi & Deployment** | Unified Neon Free Postgres (`AsyncPostgresSaver` + `pgvector` `legal_chunks`, `min_size=0` ramah *auto-suspend*) / `AsyncSqliteSaver` (lokal), multi-stage non-root *zero-pickle* `Dockerfile`, `docker-compose.yml`, & runbook [Google Cloud Run](docs/DEPLOYMENT_CLOUD_RUN.md) |
 | **Keamanan & Anti-Bill-Shock** | Anti-*XFF spoofing* (`TRUST_PROXY_HOPS=1`), kuota per-IP (`15/jam` demo, `60/jam` BYOK) + kuota global (`120/jam`, `400/hari`), isolasi keras BYOK (*zero-leak* `gr.State`), OWASP security headers, *zero pickle* (0% CWE-502), *right-to-erasure* `adelete_thread()`, & redaksi PII Indonesia pada *trace* LangSmith |
 
@@ -222,7 +222,7 @@ pajakai-copilot/
 │   └── legal_chunks.json           # 305 chunk regulasi UTF-8 murni (0 pickle, untuk CI/dev offline)
 ├── docs/
 │   ├── DEPLOYMENT_CLOUD_RUN.md     # Runbook deployment Google Cloud Run ($0 Free Tier)
-│   └── assets/                     # Demo GIF & screenshot UI produksi
+│   └── assets/                     # Demo GIF & 3 screenshot UI produksi v1.2.0
 ├── prompts/                        # 3 prompt aktif 7 bagian (router, synthesizer, reflector)
 ├── src/
 │   ├── config.py                   # Pydantic settings, Hybrid Model Routing, & circuit breaker
